@@ -22,6 +22,23 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
+## Baseline Fase 0 (2026-12-14, host x86_64, `sleep 5` bajo Box64)
+
+Medido con `measure_baseline.sh` (RSS máximo del árbol de procesos,
+mismo comando en ambas builds):
+
+| Build | RSS máx | Tamaño del binario |
+|---|---|---|
+| Sin Rust (`build-plain`) | 9 180 KiB | 62 MB |
+| Con Rust core (`build-rust`, ABI 1) | 9 404 KiB | 63 MB |
+
+El delta (+224 KiB, ~2,4 %) es el coste fijo de enlazar la std de Rust
+como staticlib, todavía sin ningún módulo migrado de verdad. La
+hipótesis de la Fase 2+ es que al sustituir asignaciones C en rutas
+calientes ese sobrecoste se compense y se invierta en sesiones largas,
+que es justo lo que hay que seguir midiendo con cargas reales
+(juegos/benchmarks), no solo con `sleep`.
+
 ## Compilar
 
 ### Desarrollo en x86_64 (este host)
