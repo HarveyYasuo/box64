@@ -291,6 +291,19 @@ static int box64_android_native_is_glibc(const char* name)
 {
     char buf[1024];
     if(!name || !*name) return 0;
+    // Sonames core que solo existen en glibc (en Bionic se llaman
+    // libc.so/libm.so/...): envolver la libc de Bionic como si fuera
+    // la glibc del invitado rompe relocalizaciones como
+    // __libc_start_main, así que se fuerza la vía emulada x86_64.
+    static const char* glibc_core_sonames[] = {
+        "libc.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1",
+        "libm.so.6", "libutil.so.1", "libresolv.so.2", "libanl.so.1",
+        "ld-linux-x86-64.so.2", "ld-linux.so.2", "ld-linux.so.3",
+        "libthread_db.so.1",
+    };
+    for(size_t i=0; i<sizeof(glibc_core_sonames)/sizeof(glibc_core_sonames[0]); ++i)
+        if(!strcmp(name, glibc_core_sonames[i]))
+            return 1;
     if(strchr(name, '/'))
         return box64_rust_elf_is_glibc_linked(name)==1;
     const char* dirs[3];
