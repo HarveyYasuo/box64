@@ -12,6 +12,11 @@
 #include "debug.h"
 #include "box64context.h"
 #include "threads.h"
+// Bionic: pthread_attr_*inheritsched and pthread_mutexattr_*protocol
+// were introduced in API 28. Below that, stub them like TERMUX does.
+#if defined(__ANDROID__) && defined(__ANDROID_API__) && __ANDROID_API__ < 28
+#define BOX64_PTHREAD_NAPI28_MISSING 1
+#endif
 #include "emu/x64emu_private.h"
 #include "x64emu.h"
 #include "box64stack.h"
@@ -434,7 +439,7 @@ EXPORT int my_pthread_attr_getguardsize(x64emu_t* emu, pthread_attr_t* attr, siz
 }
 EXPORT int my_pthread_attr_getinheritsched(x64emu_t* emu, pthread_attr_t* attr, int* sched)
 {
-#ifndef TERMUX
+#if !defined(TERMUX) && !defined(BOX64_PTHREAD_NAPI28_MISSING)
 	(void)emu;
 	PTHREAD_ATTR_ALIGN(attr);
 	return pthread_attr_getinheritsched(PTHREAD_ATTR(attr), sched);
@@ -546,7 +551,7 @@ EXPORT int my_pthread_attr_setguardsize(x64emu_t* emu, pthread_attr_t* attr, siz
 }
 EXPORT int my_pthread_attr_setinheritsched(x64emu_t* emu, pthread_attr_t* attr, int sched)
 {
-#ifndef TERMUX
+#if !defined(TERMUX) && !defined(BOX64_PTHREAD_NAPI28_MISSING)
 	(void)emu;
 	PTHREAD_ATTR_ALIGN(attr);
 	int ret = pthread_attr_setinheritsched(PTHREAD_ATTR(attr), sched);
@@ -1064,7 +1069,7 @@ EXPORT int my_pthread_mutexattr_getkind_np(x64emu_t* emu, my_mutexattr_t *attr, 
 }
 EXPORT int my_pthread_mutexattr_getprotocol(x64emu_t* emu, my_mutexattr_t *attr, void* p)
 {
-#ifndef TERMUX
+#if !defined(TERMUX) && !defined(BOX64_PTHREAD_NAPI28_MISSING)
 	(void)emu;
 	my_mutexattr_t mattr = {0};
 	mattr.x86 = attr->x86;
@@ -1128,7 +1133,7 @@ EXPORT int my_pthread_mutexattr_setprioceiling(x64emu_t* emu, my_mutexattr_t *at
 }
 EXPORT int my_pthread_mutexattr_setprotocol(x64emu_t* emu, my_mutexattr_t *attr, int p)
 {
-#ifndef TERMUX
+#if !defined(TERMUX) && !defined(BOX64_PTHREAD_NAPI28_MISSING)
 	(void)emu;
 	my_mutexattr_t mattr = {0};
 	mattr.x86 = attr->x86;

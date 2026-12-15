@@ -17,11 +17,12 @@ option(BOX64_RUST_CORE "Build the Rust core (rust_core/) and link it into box64"
 set(BOX64_RUST_TARGET "" CACHE STRING "Rust target triple (default: inferred from CMAKE_SYSTEM_PROCESSOR)")
 
 if(BOX64_RUST_CORE)
-    if(ANDROID)
-        message(FATAL_ERROR
-            "BOX64_RUST_CORE + ANDROID needs an Android Rust target "
-            "(aarch64-linux-android via the NDK toolchain). Not wired yet: "
-            "unset ANDROID or leave BOX64_RUST_CORE=OFF for Android builds.")
+    # Fase 9: Android support. The Rust target defaults to
+    # aarch64-linux-android (explicit -DBOX64_RUST_TARGET wins), cargo
+    # links through the NDK clang selected by the toolchain file, and
+    # the imported staticlib pulls in Bionic's log/dl/m.
+    if(ANDROID AND NOT BOX64_RUST_TARGET)
+        set(BOX64_RUST_TARGET "aarch64-linux-android")
     endif()
 
     find_program(CARGO_EXECUTABLE cargo REQUIRED)
@@ -57,20 +58,37 @@ if(BOX64_RUST_CORE)
     file(GLOB_RECURSE RUST_CORE_SOURCES CONFIGURE_DEPENDS
         "${RUST_CORE_DIR}/src/*.rs" "${RUST_CORE_DIR}/Cargo.toml")
 
-    add_custom_command(
-        OUTPUT "${RUST_CORE_LIB}"
-        COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${RUST_CORE_TARGET_DIR}"
-            "${CARGO_EXECUTABLE}" build --release --target "${BOX64_RUST_TARGET}"
-            --manifest-path "${RUST_CORE_DIR}/Cargo.toml"
-        DEPENDS ${RUST_CORE_SOURCES}
-        COMMENT "Building Box64 Rust core (${BOX64_RUST_TARGET})"
-        VERBATIM)
+    if(ANDROID AND CMAKE_C_COMPILER)
+        # rustc needs the NDK clang as linker driver for Android targets.
+        add_custom_command(
+            OUTPUT "${RUST_CORE_LIB}"
+            COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${RUST_CORE_TARGET_DIR}"
+                "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=${CMAKE_C_COMPILER}"
+                "${CARGO_EXECUTABLE}" build --release --target "${BOX64_RUST_TARGET}"
+                --manifest-path "${RUST_CORE_DIR}/Cargo.toml"
+            DEPENDS ${RUST_CORE_SOURCES}
+            COMMENT "Building Box64 Rust core (${BOX64_RUST_TARGET})"
+            VERBATIM)
+    else()
+        add_custom_command(
+            OUTPUT "${RUST_CORE_LIB}"
+            COMMAND "${CMAKE_COMMAND}" -E env "CARGO_TARGET_DIR=${RUST_CORE_TARGET_DIR}"
+                "${CARGO_EXECUTABLE}" build --release --target "${BOX64_RUST_TARGET}"
+                --manifest-path "${RUST_CORE_DIR}/Cargo.toml"
+            DEPENDS ${RUST_CORE_SOURCES}
+            COMMENT "Building Box64 Rust core (${BOX64_RUST_TARGET})"
+            VERBATIM)
+    endif()
 
     add_custom_target(box64_rust_core_build DEPENDS "${RUST_CORE_LIB}")
 
     add_library(box64_rust STATIC IMPORTED GLOBAL)
     set_target_properties(box64_rust PROPERTIES IMPORTED_LOCATION "${RUST_CORE_LIB}")
     add_dependencies(box64_rust box64_rust_core_build)
+    if(ANDROID)
+        # std for aarch64-linux-android references Bionic's log/dl/m.
+        target_link_libraries(box64_rust INTERFACE log dl m)
+    endif()
 
     # Every C file compiled with the flag can include "box64_rust.h" and call
     # the #[no_mangle] extern "C" functions of the crate.

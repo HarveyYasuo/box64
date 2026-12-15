@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Toolchain de cross-compilación para Android ARM64 (API 26+ por defecto)
+# Toolchain de cross-compilación para Android ARM64 (API 28+ por defecto)
 # usando el NDK oficial. Pensado para builds con -DANDROID=ON (no Termux).
 #
 # Uso:
@@ -17,12 +17,16 @@
 #   falla con un error claro en tiempo de configuración.
 
 set(CMAKE_SYSTEM_NAME Android)
+# Escape hatch documented by CMake's Platform/Android-Determine: custom
+# toolchain files set CMAKE_SYSTEM_VERSION to 1 so CMake does not apply
+# its own Android NDK detection (we select compilers/sysroot below).
+set(CMAKE_SYSTEM_VERSION 1)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
-set(ANDROID_PLATFORM_LEVEL 26 CACHE STRING "Nivel de API de Android (26 por defecto)")
+set(ANDROID_PLATFORM_LEVEL 28 CACHE STRING "Nivel de API de Android (28 por defecto: glob/pthread API28)")
 
 if(DEFINED ANDROID_NDK AND ANDROID_NDK)
     set(_ndk "${ANDROID_NDK}")
-elseif(DEFINED ENV{ANDROID_NDK} AND ENV{ANDROID_NDK})
+elseif(NOT "$ENV{ANDROID_NDK}" STREQUAL "")
     set(_ndk "$ENV{ANDROID_NDK}")
 else()
     foreach(_base "$ENV{ANDROID_HOME}" "$ENV{ANDROID_SDK_ROOT}" "$ENV{ANDROID_SDK_HOME}")
@@ -56,16 +60,22 @@ endif()
 
 set(CMAKE_C_COMPILER   "${_llvm_bin}/clang" CACHE FILEPATH "Clang del NDK" FORCE)
 set(CMAKE_CXX_COMPILER "${_llvm_bin}/clang++" CACHE FILEPATH "Clang++ del NDK" FORCE)
+set(CMAKE_ASM_COMPILER "${_llvm_bin}/clang" CACHE FILEPATH "Clang del NDK (ASM)" FORCE)
 set(CMAKE_AR           "${_llvm_bin}/llvm-ar" CACHE FILEPATH "llvm-ar del NDK" FORCE)
 set(CMAKE_RANLIB       "${_llvm_bin}/llvm-ranlib" CACHE FILEPATH "llvm-ranlib del NDK" FORCE)
 
-set(CMAKE_SYSROOT "${_ndk}/toolchains/llvm/prebuilt")
+string(REGEX REPLACE "/bin$" "" _llvm_host "${_llvm_bin}")
+set(CMAKE_SYSROOT "${_llvm_host}/sysroot")
 set(_target "aarch64-linux-android${ANDROID_PLATFORM_LEVEL}")
 add_compile_definitions(__ANDROID__)
 set(CMAKE_C_FLAGS_INIT "--target=${_target}")
 set(CMAKE_CXX_FLAGS_INIT "--target=${_target}")
-set(CMAKE_EXE_LINKER_FLAGS_INIT "--target=${_target}")
-set(CMAKE_SHARED_LINKER_FLAGS_INIT "--target=${_target}")
+set(CMAKE_ASM_FLAGS_INIT "--target=${_target}")
+# Fase 9: 16 KiB page alignment for PT_LOAD segments (Android 15+ /
+# Google Play requirement for arm64-v8a). max-page-size also aligns the
+# segment virtual addresses to 0x4000.
+set(CMAKE_EXE_LINKER_FLAGS_INIT "--target=${_target} -Wl,-z,max-page-size=16384")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "--target=${_target} -Wl,-z,max-page-size=16384")
 
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

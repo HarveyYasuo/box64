@@ -104,3 +104,5 @@ build-aarch64/
 build-aarch64-plain/
 qemu_*.core
 core
+build-android/
+build-android-lib/
