@@ -17,7 +17,7 @@
 //! (`if a < b { a } else { b }` de x86), no el `f32::minimum` de Rust.
 //! El redondeo lo fija C con `mxcsr_setround` antes de llamar.
 
-use core::ffi::c_void;
+use core::ffi::{c_int, c_void};
 
 pub const BOX64_SSE2_OP_PMOVSXBW: u32 = 1;
 pub const BOX64_SSE2_OP_PMOVZXBW: u32 = 2;
@@ -131,6 +131,70 @@ pub const BOX64_SSE2_OP_PHADDSW: u32 = 109;
 pub const BOX64_SSE2_OP_PHSUBW: u32 = 110;
 pub const BOX64_SSE2_OP_PHSUBD: u32 = 111;
 pub const BOX64_SSE2_OP_PHSUBSW: u32 = 112;
+pub const BOX64_SSE2_OP_PSRLW_I: u32 = 113;
+pub const BOX64_SSE2_OP_PSRAW_I: u32 = 114;
+pub const BOX64_SSE2_OP_PSLLW_I: u32 = 115;
+pub const BOX64_SSE2_OP_PSRLD_I: u32 = 116;
+pub const BOX64_SSE2_OP_PSRAD_I: u32 = 117;
+pub const BOX64_SSE2_OP_PSLLD_I: u32 = 118;
+pub const BOX64_SSE2_OP_PSRLQ_I: u32 = 119;
+pub const BOX64_SSE2_OP_PSRLDQ_I: u32 = 120;
+pub const BOX64_SSE2_OP_PSLLQ_I: u32 = 121;
+pub const BOX64_SSE2_OP_PSLLDQ_I: u32 = 122;
+pub const BOX64_SSE2_OP_HADDPD: u32 = 123;
+pub const BOX64_SSE2_OP_HSUBPD: u32 = 124;
+pub const BOX64_SSE2_OP_CVTPD2PS: u32 = 125;
+pub const BOX64_SSE2_OP_CVTPS2PD: u32 = 126;
+pub const BOX64_SSE2_OP_CVTDQ2PS: u32 = 127;
+pub const BOX64_SSE2_OP_AESENC: u32 = 128;
+pub const BOX64_SSE2_OP_AESENCLAST: u32 = 129;
+pub const BOX64_SSE2_OP_AESDEC: u32 = 130;
+pub const BOX64_SSE2_OP_AESDECLAST: u32 = 131;
+pub const BOX64_SSE2_OP_AESIMC: u32 = 132;
+pub const BOX64_SSE2_OP_AESKEYGENASSIST: u32 = 133;
+
+/// S-box AES (misma tabla que subbytes[] en x64run660f.c).
+const AES_SBOX: [u8; 256] = [
+    0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+    0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+    0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+    0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+    0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+    0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+    0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+    0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+    0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+    0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+    0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+    0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+    0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+    0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+    0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+    0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+];
+
+/// S-box inversa (invsubbytes[] en x64run660f.c).
+const AES_INV_SBOX: [u8; 256] = [
+    0x52, 0x09, 0x6a, 0xd5, 0x30, 0x36, 0xa5, 0x38, 0xbf, 0x40, 0xa3, 0x9e, 0x81, 0xf3, 0xd7, 0xfb,
+    0x7c, 0xe3, 0x39, 0x82, 0x9b, 0x2f, 0xff, 0x87, 0x34, 0x8e, 0x43, 0x44, 0xc4, 0xde, 0xe9, 0xcb,
+    0x54, 0x7b, 0x94, 0x32, 0xa6, 0xc2, 0x23, 0x3d, 0xee, 0x4c, 0x95, 0x0b, 0x42, 0xfa, 0xc3, 0x4e,
+    0x08, 0x2e, 0xa1, 0x66, 0x28, 0xd9, 0x24, 0xb2, 0x76, 0x5b, 0xa2, 0x49, 0x6d, 0x8b, 0xd1, 0x25,
+    0x72, 0xf8, 0xf6, 0x64, 0x86, 0x68, 0x98, 0x16, 0xd4, 0xa4, 0x5c, 0xcc, 0x5d, 0x65, 0xb6, 0x92,
+    0x6c, 0x70, 0x48, 0x50, 0xfd, 0xed, 0xb9, 0xda, 0x5e, 0x15, 0x46, 0x57, 0xa7, 0x8d, 0x9d, 0x84,
+    0x90, 0xd8, 0xab, 0x00, 0x8c, 0xbc, 0xd3, 0x0a, 0xf7, 0xe4, 0x58, 0x05, 0xb8, 0xb3, 0x45, 0x06,
+    0xd0, 0x2c, 0x1e, 0x8f, 0xca, 0x3f, 0x0f, 0x02, 0xc1, 0xaf, 0xbd, 0x03, 0x01, 0x13, 0x8a, 0x6b,
+    0x3a, 0x91, 0x11, 0x41, 0x4f, 0x67, 0xdc, 0xea, 0x97, 0xf2, 0xcf, 0xce, 0xf0, 0xb4, 0xe6, 0x73,
+    0x96, 0xac, 0x74, 0x22, 0xe7, 0xad, 0x35, 0x85, 0xe2, 0xf9, 0x37, 0xe8, 0x1c, 0x75, 0xdf, 0x6e,
+    0x47, 0xf1, 0x1a, 0x71, 0x1d, 0x29, 0xc5, 0x89, 0x6f, 0xb7, 0x62, 0x0e, 0xaa, 0x18, 0xbe, 0x1b,
+    0xfc, 0x56, 0x3e, 0x4b, 0xc6, 0xd2, 0x79, 0x20, 0x9a, 0xdb, 0xc0, 0xfe, 0x78, 0xcd, 0x5a, 0xf4,
+    0x1f, 0xdd, 0xa8, 0x33, 0x88, 0x07, 0xc7, 0x31, 0xb1, 0x12, 0x10, 0x59, 0x27, 0x80, 0xec, 0x5f,
+    0x60, 0x51, 0x7f, 0xa9, 0x19, 0xb5, 0x4a, 0x0d, 0x2d, 0xe5, 0x7a, 0x9f, 0x93, 0xc9, 0x9c, 0xef,
+    0xa0, 0xe0, 0x3b, 0x4d, 0xae, 0x2a, 0xf5, 0xb0, 0xc8, 0xeb, 0xbb, 0x3c, 0x83, 0x53, 0x99, 0x61,
+    0x17, 0x2b, 0x04, 0x7e, 0xba, 0x77, 0xd6, 0x26, 0xe1, 0x69, 0x14, 0x63, 0x55, 0x21, 0x0c, 0x7d,
+];
+
+const AES_SHIFTROWS: [usize; 16] = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11];
+const AES_INVSHIFTROWS: [usize; 16] = [0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3];
 
 fn get_w(b: &[u8; 16], i: usize) -> u16 {
     u16::from_le_bytes([b[2 * i], b[2 * i + 1]])
@@ -172,6 +236,7 @@ fn src_len(op: u32) -> usize {
         BOX64_SSE2_OP_PMOVSXBD | BOX64_SSE2_OP_PMOVZXBD | BOX64_SSE2_OP_PMOVSXWQ
         | BOX64_SSE2_OP_PMOVZXWQ => 4,
         BOX64_SSE2_OP_PMOVSXBQ | BOX64_SSE2_OP_PMOVZXBQ => 2,
+        BOX64_SSE2_OP_CVTPS2PD => 8,
         _ => 16,
     }
 }
@@ -760,6 +825,67 @@ pub fn sse2_binop(dst: &mut [u8; 16], src: &[u8; 16], op: u32, imm: u8, alias: b
         BOX64_SSE2_OP_PHSUBW => phaddsub_w(&mut r, &d, &s, false, false, alias),
         BOX64_SSE2_OP_PHSUBD => phaddsub_d(&mut r, &d, &s, false, alias),
         BOX64_SSE2_OP_PHSUBSW => phaddsub_w(&mut r, &d, &s, false, true, alias),
+        BOX64_SSE2_OP_PSRLW_I => {
+            if imm > 15 { r = [0; 16]; } else { for i in 0..8 { set_w(&mut r, i, get_w(&d, i) >> imm); } }
+        }
+        BOX64_SSE2_OP_PSRAW_I => {
+            let c = imm.min(15) as u32;
+            for i in 0..8 { set_w(&mut r, i, ((get_w(&d, i) as i16) >> c) as u16); }
+        }
+        BOX64_SSE2_OP_PSLLW_I => {
+            if imm > 15 { r = [0; 16]; } else { for i in 0..8 { set_w(&mut r, i, get_w(&d, i) << imm); } }
+        }
+        BOX64_SSE2_OP_PSRLD_I => {
+            if imm > 31 { r = [0; 16]; } else { for i in 0..4 { set_dw(&mut r, i, get_dw(&d, i) >> imm); } }
+        }
+        BOX64_SSE2_OP_PSRAD_I => {
+            let c = imm.min(31) as u32;
+            for i in 0..4 { set_dw(&mut r, i, ((get_dw(&d, i) as i32) >> c) as u32); }
+        }
+        BOX64_SSE2_OP_PSLLD_I => {
+            if imm > 31 { r = [0; 16]; } else { for i in 0..4 { set_dw(&mut r, i, get_dw(&d, i) << imm); } }
+        }
+        BOX64_SSE2_OP_PSRLQ_I => {
+            if imm > 63 { r = [0; 16]; } else { for i in 0..2 { set_q(&mut r, i, get_q(&d, i) >> imm); } }
+        }
+        BOX64_SSE2_OP_PSLLQ_I => {
+            if imm > 63 { r = [0; 16]; } else { for i in 0..2 { set_q(&mut r, i, get_q(&d, i) << imm); } }
+        }
+        BOX64_SSE2_OP_PSRLDQ_I => {
+            if imm > 15 { r = [0; 16]; } else {
+                let shift = imm as usize; // imm ya está en bytes
+                for i in 0..16 { r[i] = if i + shift < 16 { d[i + shift] } else { 0 }; }
+            }
+        }
+        BOX64_SSE2_OP_PSLLDQ_I => {
+            if imm > 15 { r = [0; 16]; } else {
+                let shift = imm as usize; // imm ya está en bytes
+                for i in 0..16 { r[i] = if i >= shift { d[i - shift] } else { 0 }; }
+            }
+        }
+        BOX64_SSE2_OP_HADDPD => hadd_pd(&mut r, &d, &s, true, alias),
+        BOX64_SSE2_OP_HSUBPD => hadd_pd(&mut r, &d, &s, false, alias),
+        BOX64_SSE2_OP_CVTPD2PS => {
+            set_dw(&mut r, 0, (f64::from_le_bytes(d[0..8].try_into().unwrap()) as f32).to_bits());
+            set_dw(&mut r, 1, (f64::from_le_bytes(d[8..16].try_into().unwrap()) as f32).to_bits());
+        }
+        BOX64_SSE2_OP_CVTPS2PD => {
+            set_q(&mut r, 0, (f32::from_bits(get_dw(&s, 0)) as f64).to_bits());
+            set_q(&mut r, 1, (f32::from_bits(get_dw(&s, 1)) as f64).to_bits());
+        }
+        BOX64_SSE2_OP_CVTDQ2PS => {
+            for i in 0..4 {
+                set_dw(&mut r, i, ((get_dw(&s, i) as i32) as f32).to_bits());
+            }
+        }
+        BOX64_SSE2_OP_AESENC => aes_enc(&mut r, &d, &s, false),
+        BOX64_SSE2_OP_AESENCLAST => aes_enc(&mut r, &d, &s, true),
+        BOX64_SSE2_OP_AESDEC => aes_dec(&mut r, &d, &s, false),
+        BOX64_SSE2_OP_AESDECLAST => aes_dec(&mut r, &d, &s, true),
+        BOX64_SSE2_OP_AESIMC => {
+            inv_mix_columns(&s.clone(), &mut r);
+        }
+        BOX64_SSE2_OP_AESKEYGENASSIST => aes_keygenassist(&mut r, &d, &s, imm),
         _ => {
             // Op desconocida para el despachador: no tocar el destino.
             *dst = r;
@@ -896,6 +1022,128 @@ fn fp_minmax_ps(r: &mut [u8; 16], d: &[u8; 16], s: &[u8; 16], is_min: bool) {
     }
 }
 
+fn hadd_lane(a0q: u64, a1q: u64, add: bool) -> u64 {
+    let a0 = f64::from_bits(a0q);
+    let a1 = f64::from_bits(a1q);
+    if a0.is_nan() {
+        a0q | 0x0008_0000_0000_0000
+    } else if a1.is_nan() {
+        a1q | 0x0008_0000_0000_0000
+    } else {
+        let v = if add { a0 + a1 } else { a0 - a1 };
+        let mut q = v.to_bits();
+        if v.is_nan() {
+            q |= 0x8000_0000_0000_0000;
+        }
+        q
+    }
+}
+
+fn hadd_pd(r: &mut [u8; 16], d: &[u8; 16], s: &[u8; 16], add: bool, alias: bool) {
+    set_q(r, 0, hadd_lane(get_q(d, 0), get_q(d, 1), add));
+    if alias {
+        // Shortcut de C (EX==GX): q[1] = q[0] ya calculado.
+        let low = get_q(r, 0);
+        set_q(r, 1, low);
+    } else {
+        set_q(r, 1, hadd_lane(get_q(s, 0), get_q(s, 1), add));
+    }
+}
+
+// --- AES puro (sin intrinsics: portable y testeable en cualquier arch) ---
+
+fn gf_mul(mut a: u8, mut b: u8) -> u8 {
+    let mut r: u8 = 0;
+    while b != 0 {
+        if b & 1 != 0 {
+            r ^= a;
+        }
+        let hi = a & 0x80;
+        a <<= 1;
+        if hi != 0 {
+            a ^= 0x1b;
+        }
+        b >>= 1;
+    }
+    r
+}
+
+fn mix_columns(st: &[u8; 16], out: &mut [u8; 16], inv: bool) {
+    for j in 0..4 {
+        let (a0, a1, a2, a3) = (st[4 * j], st[4 * j + 1], st[4 * j + 2], st[4 * j + 3]);
+        if inv {
+            out[4 * j] = gf_mul(0x0e, a0) ^ gf_mul(0x0b, a1) ^ gf_mul(0x0d, a2) ^ gf_mul(0x09, a3);
+            out[4 * j + 1] = gf_mul(0x09, a0) ^ gf_mul(0x0e, a1) ^ gf_mul(0x0b, a2) ^ gf_mul(0x0d, a3);
+            out[4 * j + 2] = gf_mul(0x0d, a0) ^ gf_mul(0x09, a1) ^ gf_mul(0x0e, a2) ^ gf_mul(0x0b, a3);
+            out[4 * j + 3] = gf_mul(0x0b, a0) ^ gf_mul(0x0d, a1) ^ gf_mul(0x09, a2) ^ gf_mul(0x0e, a3);
+        } else {
+            out[4 * j] = gf_mul(0x02, a0) ^ gf_mul(0x03, a1) ^ a2 ^ a3;
+            out[4 * j + 1] = a0 ^ gf_mul(0x02, a1) ^ gf_mul(0x03, a2) ^ a3;
+            out[4 * j + 2] = a0 ^ a1 ^ gf_mul(0x02, a2) ^ gf_mul(0x03, a3);
+            out[4 * j + 3] = gf_mul(0x03, a0) ^ a1 ^ a2 ^ gf_mul(0x02, a3);
+        }
+    }
+}
+
+fn inv_mix_columns(src: &[u8; 16], out: &mut [u8; 16]) {
+    mix_columns(src, out, true);
+}
+
+fn aes_enc(r: &mut [u8; 16], d: &[u8; 16], key: &[u8; 16], last: bool) {
+    let mut st = [0u8; 16];
+    for i in 0..16 {
+        st[i] = AES_SBOX[d[AES_SHIFTROWS[i]] as usize];
+    }
+    if !last {
+        let mut mixed = [0u8; 16];
+        mix_columns(&st, &mut mixed, false);
+        st = mixed;
+    }
+    for i in 0..16 {
+        r[i] = st[i] ^ key[i];
+    }
+}
+
+fn aes_dec(r: &mut [u8; 16], d: &[u8; 16], key: &[u8; 16], last: bool) {
+    let mut st = [0u8; 16];
+    for i in 0..16 {
+        st[i] = AES_INV_SBOX[d[AES_INVSHIFTROWS[i]] as usize];
+    }
+    if !last {
+        let mut mixed = [0u8; 16];
+        mix_columns(&st, &mut mixed, true);
+        st = mixed;
+    }
+    for i in 0..16 {
+        r[i] = st[i] ^ key[i];
+    }
+}
+
+fn aes_keygenassist(r: &mut [u8; 16], d: &[u8; 16], s: &[u8; 16], imm: u8) {
+    // Espejo exacto del procedimiento de C sobre el snapshot destino:
+    // subbytes en los dwords 1 y 3 desde src, rotaciones dentro de cada
+    // dword (>>8 con el byte bajo rotando arriba), xor con imm32(=imm).
+    let mut out = *d;
+    for i in 4..8 {
+        out[i] = AES_SBOX[s[i] as usize];
+    }
+    for i in 12..16 {
+        out[i] = AES_SBOX[s[i] as usize];
+    }
+    let ud = |b: &[u8; 16], i: usize| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
+    let orig1 = ud(&out, 1);
+    let orig3 = ud(&out, 3);
+    let mut w0 = (orig1 >> 8) | ((orig1 & 0xff) << 24);
+    let mut w2 = (orig3 >> 8) | ((orig3 & 0xff) << 24);
+    w0 ^= imm as u32;
+    w2 ^= imm as u32;
+    out[0..4].copy_from_slice(&orig1.to_le_bytes());
+    out[4..8].copy_from_slice(&w0.to_le_bytes());
+    out[8..12].copy_from_slice(&orig3.to_le_bytes());
+    out[12..16].copy_from_slice(&w2.to_le_bytes());
+    *r = out;
+}
+
 /// Único punto FFI: una llamada por instrucción desde C.
 ///
 /// # Safety (C side)
@@ -927,6 +1175,160 @@ pub unsafe extern "C" fn box64_rust_sse2_binop(
         core::ptr::copy_nonoverlapping(dst_buf.as_ptr(), dest, 16);
     }
     let _ = core::mem::size_of::<*mut c_void>();
+}
+
+/// Máscaras de signo: kind 0=MOVMSKPS, 1=MOVMSKPD, 2=PMOVMSKB.
+///
+/// # Safety (C side)
+/// `src` debe apuntar a 16 bytes legibles (o nulo: devuelve 0).
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_sse2_movmsk(src: *const u8, kind: u32) -> u32 {
+    if src.is_null() {
+        return 0;
+    }
+    let mut buf = [0u8; 16];
+    // SAFETY: válido por contrato.
+    unsafe { core::ptr::copy_nonoverlapping(src, buf.as_mut_ptr(), 16) };
+    match kind {
+        0 => {
+            let mut m = 0u32;
+            for i in 0..4 {
+                m |= (((get_dw(&buf, i) >> 31) & 1) << i) as u32;
+            }
+            m
+        }
+        1 => {
+            let mut m = 0u32;
+            for i in 0..2 {
+                m |= (((get_q(&buf, i) >> 63) & 1) << i) as u32;
+            }
+            m
+        }
+        _ => {
+            let mut m = 0u32;
+            for i in 0..16 {
+                if buf[i] & 0x80 != 0 {
+                    m |= 1 << i;
+                }
+            }
+            m
+        }
+    }
+}
+
+/// `PTEST`: ZF=((dst&src)==0), CF=(((~dst)&src)==0), resto de flags a 0.
+/// `RESET_FLAGS` incluido (df := 0), como en C.
+///
+/// # Safety (C side)
+/// `emu`/`dest`/`src` válidos o nulos (nulo = no-op).
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_sse2_ptest(
+    emu: *mut crate::emu::Box64X64Emu,
+    dest: *const u8,
+    src: *const u8,
+) {
+    if emu.is_null() || dest.is_null() || src.is_null() {
+        return;
+    }
+    let mut d = [0u8; 16];
+    let mut s = [0u8; 16];
+    // SAFETY: válidos por contrato.
+    unsafe {
+        core::ptr::copy_nonoverlapping(dest, d.as_mut_ptr(), 16);
+        core::ptr::copy_nonoverlapping(src, s.as_mut_ptr(), 16);
+    }
+    let any_and = d.iter().zip(s.iter()).any(|(a, b)| a & b != 0);
+    let any_andn = d.iter().zip(s.iter()).any(|(a, b)| (!a) & b != 0);
+    crate::emu::set_flag(unsafe { &mut *emu }, crate::emu::F_ZF, !any_and);
+    crate::emu::set_flag(unsafe { &mut *emu }, crate::emu::F_CF, !any_andn);
+    crate::emu::set_flag(unsafe { &mut *emu }, crate::emu::F_AF, false);
+    crate::emu::set_flag(unsafe { &mut *emu }, crate::emu::F_OF, false);
+    crate::emu::set_flag(unsafe { &mut *emu }, crate::emu::F_SF, false);
+    crate::emu::set_flag(unsafe { &mut *emu }, crate::emu::F_PF, false);
+    unsafe { (*emu).df = 0 };
+}
+
+/// Conversión float→int32 con redondeo MXCSR (`CVTPS2DQ`/`CVTTPS2DQ`):
+/// devuelve máscara de flags a aplicar por C: bit0=invalid, bit1=precision.
+/// `rc`: 0 nearest-even, 1 down, 2 up, 3 chop; `trunc`: 1 = siempre truncar.
+///
+/// # Safety (C side)
+/// `dest` 16 B escribibles; `src` 16 B legibles; nulos = no-op (devuelve 0).
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_sse2_cvt_ps2dq(
+    dest: *mut u8,
+    src: *const u8,
+    rc: u32,
+    trunc: c_int,
+) -> u32 {
+    if dest.is_null() || src.is_null() {
+        return 0;
+    }
+    let mut s = [0u8; 16];
+    // SAFETY: válidos por contrato.
+    unsafe { core::ptr::copy_nonoverlapping(src, s.as_mut_ptr(), 16) };
+    let mut mask: u32 = 0;
+    let mut r = [0u8; 16];
+    for i in 0..4 {
+        let x = f32::from_bits(get_dw(&s, i));
+        let tmp: i64 = if x.is_nan() {
+            i32::MIN as i64
+        } else if trunc != 0 {
+            x.trunc() as i64
+        } else {
+            let rounded = match rc {
+                0 => x.round_ties_even(),
+                1 => x.floor(),
+                2 => x.ceil(),
+                _ => x.trunc(),
+            };
+            rounded as i64
+        };
+        if tmp == tmp as i32 as i64 {
+            set_dw(&mut r, i, tmp as i32 as u32);
+            if (tmp as i32 as f32) != x {
+                mask |= 2; // precision
+            }
+        } else {
+            mask |= 1; // invalid
+            set_dw(&mut r, i, i32::MIN as u32);
+        }
+    }
+    // SAFETY: válido por contrato.
+    unsafe { core::ptr::copy_nonoverlapping(r.as_ptr(), dest, 16) };
+    mask
+}
+
+/// `CVTTPD2DQ`: truncación, invalidez como en C (NaN/Inf/>INT32_MAX).
+/// Devuelve bit0=invalid para que C llame a `mxcsr_raise_invalid`.
+///
+/// # Safety (C side)
+/// `dest` 16 B escribibles; `src` 16 B legibles; nulos = no-op (devuelve 0).
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_sse2_cvt_pd2dq(
+    dest: *mut u8,
+    src: *const u8,
+) -> u32 {
+    if dest.is_null() || src.is_null() {
+        return 0;
+    }
+    let mut s = [0u8; 16];
+    // SAFETY: válidos por contrato.
+    unsafe { core::ptr::copy_nonoverlapping(src, s.as_mut_ptr(), 16) };
+    let mut mask: u32 = 0;
+    let mut r = [0u8; 16];
+    for i in 0..2 {
+        let x = f64::from_bits(get_q(&s, i));
+        if x.is_nan() || x.is_infinite() || x > i32::MAX as f64 {
+            mask |= 1;
+            set_dw(&mut r, i, i32::MIN as u32);
+        } else {
+            set_dw(&mut r, i, x as i32 as u32);
+        }
+    }
+    // SAFETY: válido por contrato (q[1] = 0 como en C).
+    unsafe { core::ptr::copy_nonoverlapping(r.as_ptr(), dest, 16) };
+    mask
 }
 
 #[cfg(test)]
@@ -1146,6 +1548,180 @@ mod tests {
         let mut dst = d;
         sse2_binop(&mut dst, &d, BOX64_SSE2_OP_PHADDW, 0, true);
         assert_eq!(to_w16s(&dst), vec![3, 7, 11, 15, 3, 7, 11, 15]);
+    }
+
+    #[test]
+    fn shifts_inmediatos_fuera_de_rango() {
+        let d = w16s(&[-1; 8]);
+        let r = run_imm(BOX64_SSE2_OP_PSLLD_I, {
+            let mut b = [0u8; 16];
+            for i in 0..4 {
+                set_dw(&mut b, i, 0xFFFF_FFFF);
+            }
+            b
+        }, [0; 16], 32);
+        assert_eq!(r, [0; 16]);
+        let _ = d;
+        // PSRLDQ imm=16 -> cero; imm=4 -> desplaza 4 bytes a la izquierda
+        let mut d = [0u8; 16];
+        set_q(&mut d, 0, 0x1122334455667788);
+        set_q(&mut d, 1, 0x99aabbccddeeff00);
+        let r = run_imm(BOX64_SSE2_OP_PSRLDQ_I, d, [0; 16], 16);
+        assert_eq!(r, [0; 16]);
+        let r = run_imm(BOX64_SSE2_OP_PSRLDQ_I, d, [0; 16], 4);
+        assert_eq!(r[0..8], [0x44, 0x33, 0x22, 0x11, 0x00, 0xff, 0xee, 0xdd]);
+        // PSRAW_I clampea a 15
+        let r = run_imm(BOX64_SSE2_OP_PSRAW_I, w16s(&[-32768, 0x4000, 0, 0, 0, 0, 0, 0]), [0; 16], 99);
+        assert_eq!(to_w16s(&r)[0], -1);
+    }
+
+    #[test]
+    fn movmsk_y_ptest() {
+        // PMOVMSKB: bits altos de cada byte
+        let mut s = [0u8; 16];
+        s[0] = 0x80;
+        s[3] = 0xff;
+        s[15] = 0x81;
+        let m = unsafe { box64_rust_sse2_movmsk(s.as_ptr(), 2) };
+        assert_eq!(m, (1 << 0) | (1 << 3) | (1 << 15));
+        // MOVMSKPS: signos de los 4 float
+        let mut s = [0u8; 16];
+        set_dw(&mut s, 1, (-1.0f32).to_bits());
+        set_dw(&mut s, 2, (-2.0f32).to_bits());
+        let m = unsafe { box64_rust_sse2_movmsk(s.as_ptr(), 0) };
+        assert_eq!(m, 0b0110);
+        // MOVMSKPD: signos de los 2 double
+        let mut s = [0u8; 16];
+        set_q(&mut s, 1, (-1.0f64).to_bits());
+        let m = unsafe { box64_rust_sse2_movmsk(s.as_ptr(), 1) };
+        assert_eq!(m, 0b10);
+        // PTEST: ZF y CF independientes
+        let mut emu = crate::emu::Box64X64Emu::default();
+        emu.df = 42; // debe consumirse (RESET_FLAGS)
+        let d = [0xffu8; 16];
+        let mut s = [0u8; 16];
+        s[0] = 0x0f;
+        unsafe { box64_rust_sse2_ptest(&mut emu, d.as_ptr(), s.as_ptr()) };
+        // d&s != 0 -> ZF=0 ; (~d)&s == 0 -> CF=1
+        assert_eq!(emu.df, 0);
+        assert_eq!(emu.eflags & crate::emu::F_ZF, 0);
+        assert_ne!(emu.eflags & crate::emu::F_CF, 0);
+        assert_eq!(emu.eflags & (crate::emu::F_AF | crate::emu::F_OF | crate::emu::F_SF | crate::emu::F_PF), 0);
+        // todo a cero: ZF=1 y CF=1
+        let z = [0u8; 16];
+        unsafe { box64_rust_sse2_ptest(&mut emu, z.as_ptr(), z.as_ptr()) };
+        assert_ne!(emu.eflags & crate::emu::F_ZF, 0);
+        assert_ne!(emu.eflags & crate::emu::F_CF, 0);
+    }
+
+    #[test]
+    fn haddpd_hsubpd_y_cvt() {
+        let mut d = [0u8; 16];
+        let mut s = [0u8; 16];
+        set_q(&mut d, 0, 1.5f64.to_bits());
+        set_q(&mut d, 1, 2.5f64.to_bits());
+        set_q(&mut s, 0, 10.0f64.to_bits());
+        set_q(&mut s, 1, 20.0f64.to_bits());
+        let r = run(BOX64_SSE2_OP_HADDPD, d, s);
+        assert_eq!(f64::from_bits(get_q(&r, 0)), 4.0);
+        assert_eq!(f64::from_bits(get_q(&r, 1)), 30.0);
+        let r = run(BOX64_SSE2_OP_HSUBPD, d, s);
+        assert_eq!(f64::from_bits(get_q(&r, 0)), -1.0);
+        assert_eq!(f64::from_bits(get_q(&r, 1)), -10.0);
+        // CVTPD2PS: lanes a f32 y mitad alta a cero
+        let r = run(BOX64_SSE2_OP_CVTPD2PS, d, s);
+        assert_eq!(f32::from_bits(get_dw(&r, 0)), 1.5f32);
+        assert_eq!(f32::from_bits(get_dw(&r, 1)), 2.5f32);
+        assert_eq!(get_q(&r, 1), 0);
+        // CVTPS2PD: desde src (solo 8 primeros bytes)
+        let mut s2 = [0u8; 16];
+        set_dw(&mut s2, 0, (-1.25f32).to_bits());
+        set_dw(&mut s2, 1, 3.5f32.to_bits());
+        let r = run(BOX64_SSE2_OP_CVTPS2PD, [0; 16], s2);
+        assert_eq!(f64::from_bits(get_q(&r, 0)), -1.25);
+        assert_eq!(f64::from_bits(get_q(&r, 1)), 3.5);
+    }
+
+    fn expand_key(key: &[u8; 16]) -> [[u8; 16]; 11] {
+        const RCON: [u8; 10] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1b, 0x36];
+        let mut w = [[0u8; 4]; 44];
+        for i in 0..4 {
+            w[i].copy_from_slice(&key[4 * i..4 * i + 4]);
+        }
+        for i in 4..44 {
+            let mut t = w[i - 1];
+            if i % 4 == 0 {
+                t = [AES_SBOX[t[1] as usize], AES_SBOX[t[2] as usize], AES_SBOX[t[3] as usize], AES_SBOX[t[0] as usize]];
+                t[0] ^= RCON[i / 4 - 1];
+            }
+            for j in 0..4 {
+                w[i][j] = w[i - 4][j] ^ t[j];
+            }
+        }
+        let mut rks = [[0u8; 16]; 11];
+        for r in 0..11 {
+            for c in 0..4 {
+                rks[r][4 * c..4 * c + 4].copy_from_slice(&w[4 * r + c]);
+            }
+        }
+        rks
+    }
+
+    #[test]
+    fn aes128_fips197_via_rondas() {
+        let key: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+        let pt: [u8; 16] = [
+            0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+        ];
+        let ct_expected: [u8; 16] = [
+            0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4, 0xc5, 0x5a,
+        ];
+        let rks = expand_key(&key);
+        let mut st = pt;
+        for i in 0..16 {
+            st[i] ^= rks[0][i];
+        }
+        for r in 1..10 {
+            let mut out = [0u8; 16];
+            aes_enc(&mut out, &st, &rks[r], false);
+            st = out;
+        }
+        let mut out = [0u8; 16];
+        aes_enc(&mut out, &st, &rks[10], true);
+        assert_eq!(out, ct_expected);
+        // Descifrado inverso completo: AESDEC usa claves transformadas
+        // con InvMixColumns (AESIMC) para las rondas intermedias.
+        let mut st = ct_expected;
+        for i in 0..16 {
+            st[i] ^= rks[10][i];
+        }
+        for r in (1..10).rev() {
+            let mut dk = [0u8; 16];
+            inv_mix_columns(&rks[r], &mut dk);
+            let mut o = [0u8; 16];
+            aes_dec(&mut o, &st, &dk, false);
+            st = o;
+        }
+        let mut o = [0u8; 16];
+        aes_dec(&mut o, &st, &rks[0], true);
+        assert_eq!(o, pt);
+        // Primera ronda contra el vector intermedio de FIPS-197 (Apéndice B)
+        let mut st = pt;
+        for i in 0..16 {
+            st[i] ^= rks[0][i];
+        }
+        let mut out = [0u8; 16];
+        aes_enc(&mut out, &st, &rks[1], false);
+        let expect1: [u8; 16] = [
+            0x89, 0xd8, 0x10, 0xe8, 0x85, 0x5a, 0xce, 0x68, 0x2d, 0x18, 0x43, 0xd8, 0xcb, 0x12, 0x8f, 0xe4,
+        ];
+        assert_eq!(out, expect1);
+        // AESIMC es la inversa de MixColumns
+        let mut mixed = [0u8; 16];
+        mix_columns(&pt, &mut mixed, false);
+        let mut back = [0u8; 16];
+        inv_mix_columns(&mixed, &mut back);
+        assert_eq!(back, pt);
     }
 
     #[test]

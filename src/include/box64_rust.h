@@ -285,6 +285,48 @@
 
 #define BOX64_SSE2_OP_PHSUBSW 112
 
+#define BOX64_SSE2_OP_PSRLW_I 113
+
+#define BOX64_SSE2_OP_PSRAW_I 114
+
+#define BOX64_SSE2_OP_PSLLW_I 115
+
+#define BOX64_SSE2_OP_PSRLD_I 116
+
+#define BOX64_SSE2_OP_PSRAD_I 117
+
+#define BOX64_SSE2_OP_PSLLD_I 118
+
+#define BOX64_SSE2_OP_PSRLQ_I 119
+
+#define BOX64_SSE2_OP_PSRLDQ_I 120
+
+#define BOX64_SSE2_OP_PSLLQ_I 121
+
+#define BOX64_SSE2_OP_PSLLDQ_I 122
+
+#define BOX64_SSE2_OP_HADDPD 123
+
+#define BOX64_SSE2_OP_HSUBPD 124
+
+#define BOX64_SSE2_OP_CVTPD2PS 125
+
+#define BOX64_SSE2_OP_CVTPS2PD 126
+
+#define BOX64_SSE2_OP_CVTDQ2PS 127
+
+#define BOX64_SSE2_OP_AESENC 128
+
+#define BOX64_SSE2_OP_AESENCLAST 129
+
+#define BOX64_SSE2_OP_AESDEC 130
+
+#define BOX64_SSE2_OP_AESDECLAST 131
+
+#define BOX64_SSE2_OP_AESIMC 132
+
+#define BOX64_SSE2_OP_AESKEYGENASSIST 133
+
 /**
  * Handle para `mapallmem` (flags `mem_flag_t` por rango).
  *
@@ -1224,3 +1266,39 @@ void *box64_rust_get_e_common32o(Box64X64Emu *emu,
  * `src` a `src_len(op)` bytes legibles. Ambos pueden ser nulos (no-op).
  */
 void box64_rust_sse2_binop(uint8_t *dest, const uint8_t *src, uint32_t op, uint8_t imm);
+
+/**
+ * Máscaras de signo: kind 0=MOVMSKPS, 1=MOVMSKPD, 2=PMOVMSKB.
+ *
+ * # Safety (C side)
+ * `src` debe apuntar a 16 bytes legibles (o nulo: devuelve 0).
+ */
+uint32_t box64_rust_sse2_movmsk(const uint8_t *src, uint32_t kind);
+
+/**
+ * `PTEST`: ZF=((dst&src)==0), CF=(((~dst)&src)==0), resto de flags a 0.
+ * `RESET_FLAGS` incluido (df := 0), como en C.
+ *
+ * # Safety (C side)
+ * `emu`/`dest`/`src` válidos o nulos (nulo = no-op).
+ */
+void box64_rust_sse2_ptest(Box64X64Emu *emu, const uint8_t *dest, const uint8_t *src);
+
+/**
+ * Conversión float→int32 con redondeo MXCSR (`CVTPS2DQ`/`CVTTPS2DQ`):
+ * devuelve máscara de flags a aplicar por C: bit0=invalid, bit1=precision.
+ * `rc`: 0 nearest-even, 1 down, 2 up, 3 chop; `trunc`: 1 = siempre truncar.
+ *
+ * # Safety (C side)
+ * `dest` 16 B escribibles; `src` 16 B legibles; nulos = no-op (devuelve 0).
+ */
+uint32_t box64_rust_sse2_cvt_ps2dq(uint8_t *dest, const uint8_t *src, uint32_t rc, int trunc);
+
+/**
+ * `CVTTPD2DQ`: truncación, invalidez como en C (NaN/Inf/>INT32_MAX).
+ * Devuelve bit0=invalid para que C llame a `mxcsr_raise_invalid`.
+ *
+ * # Safety (C side)
+ * `dest` 16 B escribibles; `src` 16 B legibles; nulos = no-op (devuelve 0).
+ */
+uint32_t box64_rust_sse2_cvt_pd2dq(uint8_t *dest, const uint8_t *src);

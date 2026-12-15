@@ -312,6 +312,16 @@ uintptr_t RunF30F(x64emu_t *emu, rex_t rex, uintptr_t addr, int* step)
         #endif
         break;
     case 0x5B:  /* CVTTPS2DQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        {
+            uint32_t fl = box64_rust_sse2_cvt_ps2dq((uint8_t*)opgx, (const uint8_t*)opex, 0, 1);
+            if(fl&1) mxcsr_raise_invalid(emu);
+            if(fl&2) mxcsr_raise_precision(emu);
+        }
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -329,6 +339,7 @@ uintptr_t RunF30F(x64emu_t *emu, rex_t rex, uintptr_t addr, int* step)
                 GX->sd[i] = INT32_MIN;
             }
         }
+#endif
         break;
     case 0x5C:  /* SUBSS Gx, Ex */
         nextop = F8;

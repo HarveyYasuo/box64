@@ -98,6 +98,16 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   128 bits bajos, preservando el resto de YMM). FP con la canonización NaN
   exacta de C y MIN/MAX devolviendo el segundo operando ante NaN. Los
   shortcuts `GX==EX` de PHADD/PHSUB/PACK de C se replican por paridad.
+- [x] **Fase 6.5** — Cierre SIMD: shifts por inmediato (grupos `0x71–73`
+  con `PSRLDQ/PSLLDQ` en bytes), `MOVMSKPS/PD` y `PMOVMSKB` (máscara como
+  retorno, zero-extend en el destino GPR como en C), `PTEST` (ZF/CF sobre
+  `eflags` en Rust), horizontales `HADDPD/HSUBPD`, conversiones
+  `CVTPD2PS/CVTPS2PD/CVTDQ2PS/CVTPS2DQ/CVTTPD2DQ/CVTTPS2DQ` (con la
+  máscara de flags MXCSR devuelta a C para `mxcsr_raise_*`) y AES-NI puro
+  en Rust (`AESENC{,LAST}`, `AESDEC{,LAST}`, `AESIMC`, `AESKEYGENASSIST`)
+  sin tablas transcritas a mano (S-box extraída de las constantes de C).
+  Verificado con la suite `aes` de `ctest` (salida byte a byte idéntica a
+  plain) y AES-128 completo contra el vector FIPS-197 en `cargo test`.
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
@@ -227,6 +237,11 @@ fase; corregirla sería un cambio de comportamiento aparte.
 incluido). Estrés: CPU user plain 0,08 s vs Rust 0,17 s en la muestra
 (alternando se solapan con las tandas previas); RSS máx plain 116 764 KiB
 vs Rust 130 088 KiB en esta pasada (los rangos históricos se solapan).
+
+**Fase 6.5:** `ctest` 60/60 en ambas builds y ambos modos (`DYNAREC=0`
+incluido), con la suite `aes` byte a byte idéntica a plain. Estrés: CPU
+user plain 0,09 s vs Rust 0,18 s en la última muestra; RSS máx plain
+113 676 KiB vs Rust 125 620 KiB (solapados con el histórico).
 
 ## Compilar
 

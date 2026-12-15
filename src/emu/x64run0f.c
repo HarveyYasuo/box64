@@ -781,12 +781,19 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
         )                               /* 0x40 -> 0x4F CMOVxx Gd,Ed */ // conditional move, no sign
 
         case 0x50:                      /* MOVMSKPS Gd, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX(0);
+            GETGD;
+            GD->q[0] = box64_rust_sse2_movmsk((const uint8_t*)opex, 0);
+#else
             nextop = F8;
             GETEX(0);
             GETGD;
             GD->q[0] = 0;
             for(int i=0; i<4; ++i)
                 GD->dword[0] |= ((EX->ud[i]>>31)&1)<<i;
+#endif
             break;
         case 0x51: {                      /* SQRTPS Gx, Ex */
             nextop = F8;
@@ -945,6 +952,12 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
 #endif
         break;
         case 0x5A:                      /* CVTPS2PD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX8(0);
+            GETGX;
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_CVTPS2PD, 0);
+#else
             nextop = F8;
             GETEX8(0);
             GETGX;
@@ -961,8 +974,20 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
             GX->d[1] = EX->f[1];
             GX->d[0] = EX->f[0];
             #endif
+#endif
             break;
-        case 0x5B: {                      /* CVTDQ2PS Gx, Ex */
+        case 0x5B: /* CVTDQ2PS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            {
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            int oldround = mxcsr_setround(emu);
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_CVTDQ2PS, 0);
+            fesetround(oldround);
+            }
+#else
+            {
             nextop = F8;
             GETEX(0);
             GETGX;
@@ -973,6 +998,7 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
             GX->f[3] = EX->sd[3];
             fesetround(oldround);
         }
+#endif
         break;
         case 0x5C: /* SUBPS Gx, Ex */
 #ifdef BOX64_WITH_RUST_CORE
