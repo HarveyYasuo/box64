@@ -138,7 +138,7 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   sintético x86_64 completado. Bug cazado por el enlazador cruzado:
   llamadas `inc/dec` a secas en `dynablock.c` heredadas de un regex de la
   Fase 5.2 (en x86_64 ese fichero ni se compila).
-- [x] **Fase 8.2** — Planificador ALU-inmediato del emisor ARM64\n  (`alu_imm_seq`, ABI 15): ADD/SUB imm12 o materializar+reg, AND/ORR/EOR\n  por bitmask (MVN para XOR todo-unos) o materializar+reg, SHL/SHR/SAR\n  por UBFM/SBFM. Cableado tras `BOX64_WITH_RUST_CORE` en el núcleo de\n  `emit_or32c/xor32c/and32c` (SET_DF y postlude de flags siguen en C;\n  AND usa setflags solo si `IFX(X_ZF|X_SF|X_CF|X_OF)`), en el caso\n  especial RSP de `emit_add32c/sub32c`, y en la palabra de shift de\n  `emit_shl32c/shr32c/sar32c`. La misma función pura genera la secuencia\n  en pass0/2 (cuenta) y pass3 (escribe vía `EMIT(word)`): imposible que\n  el conteo diverja entre pasadas. Verificado bajo QEMU ARM64 con\n  `BOX64_DYNAREC=1`: test01–09, 11–15, 18–20 y test38 byte-idénticos a\n  x86_64 plain; test10 vacío/rc255 en ambos; test16/test17 difieren solo\n  en líneas FP con NaN/overflow (saturación FCVTZS y signo de QNaN en\n  las rutas FP de C, no tocadas — el intérprete ARM sí es byte-idéntico\n  a x86); `stress_mmap` OK. `ctest` 60/60 en ambas builds y modos.\n- [x] **Fase 8.3** — CMP/TST inmediatos y validación de saltos (ABI 16):\n  planificadores `cmp_imm_seq`/`tst_imm_seq` (SUBS/ANDS con dst\n  parametrizable — scratch de `res` en Box64 o XZR/WZR clásico — imm12 o\n  bitmask directos, o materializar+registro) y FFI de parcheo\n  `patch_b/bcond/cbz` que valida rango (imm19 ±1 MiB, imm26 ±128 MiB)\n  antes de escribir (palabra intacta en error). Cableado: núcleo de\n  `emit_test32c`, nuevo `emit_cmp32c` (no existía; el inmediato se\n  materializaba en el call site) usado por `CMP EAX,Id` y `CMP Ed,Id`,\n  y macros `Bcond/B/BL/CBZx/CBNZx(+w/y)` de `arm64_emitter.h` que bajo\n  Rust parchean con validación y emiten UDF fuera de rango en vez del\n  truncado `&0x7FFFF` de C (en plain quedan los macros originales).\n  La primera versión de `emit_cmp32c` no materializaba `scratch` cuando\n  no había PEND ni AF (SUBS contra registro basura): cazado por\n  test13/estrés bajo QEMU y corregido siguiendo el patrón de\n  `emit_sub32c`. Verificado: test01–15, 18–20 y test38 byte-idénticos\n  (16/17 solo diffs FP conocidos), estrés OK, `ctest` 60/60 en ambas\n  builds y modos, y cross-build ARM64 *plain* también enlaza.\n- [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
+- [x] **Fase 8.2** — Planificador ALU-inmediato del emisor ARM64\n  (`alu_imm_seq`, ABI 15): ADD/SUB imm12 o materializar+reg, AND/ORR/EOR\n  por bitmask (MVN para XOR todo-unos) o materializar+reg, SHL/SHR/SAR\n  por UBFM/SBFM. Cableado tras `BOX64_WITH_RUST_CORE` en el núcleo de\n  `emit_or32c/xor32c/and32c` (SET_DF y postlude de flags siguen en C;\n  AND usa setflags solo si `IFX(X_ZF|X_SF|X_CF|X_OF)`), en el caso\n  especial RSP de `emit_add32c/sub32c`, y en la palabra de shift de\n  `emit_shl32c/shr32c/sar32c`. La misma función pura genera la secuencia\n  en pass0/2 (cuenta) y pass3 (escribe vía `EMIT(word)`): imposible que\n  el conteo diverja entre pasadas. Verificado bajo QEMU ARM64 con\n  `BOX64_DYNAREC=1`: test01–09, 11–15, 18–20 y test38 byte-idénticos a\n  x86_64 plain; test10 vacío/rc255 en ambos; test16/test17 difieren solo\n  en líneas FP con NaN/overflow (saturación FCVTZS y signo de QNaN en\n  las rutas FP de C, no tocadas — el intérprete ARM sí es byte-idéntico\n  a x86); `stress_mmap` OK. `ctest` 60/60 en ambas builds y modos.\n- [x] **Fase 8.3** — CMP/TST inmediatos y validación de saltos (ABI 16):\n  planificadores `cmp_imm_seq`/`tst_imm_seq` (SUBS/ANDS con dst\n  parametrizable — scratch de `res` en Box64 o XZR/WZR clásico — imm12 o\n  bitmask directos, o materializar+registro) y FFI de parcheo\n  `patch_b/bcond/cbz` que valida rango (imm19 ±1 MiB, imm26 ±128 MiB)\n  antes de escribir (palabra intacta en error). Cableado: núcleo de\n  `emit_test32c`, nuevo `emit_cmp32c` (no existía; el inmediato se\n  materializaba en el call site) usado por `CMP EAX,Id` y `CMP Ed,Id`,\n  y macros `Bcond/B/BL/CBZx/CBNZx(+w/y)` de `arm64_emitter.h` que bajo\n  Rust parchean con validación y emiten UDF fuera de rango en vez del\n  truncado `&0x7FFFF` de C (en plain quedan los macros originales).\n  La primera versión de `emit_cmp32c` no materializaba `scratch` cuando\n  no había PEND ni AF (SUBS contra registro basura): cazado por\n  test13/estrés bajo QEMU y corregido siguiendo el patrón de\n  `emit_sub32c`. Verificado: test01–15, 18–20 y test38 byte-idénticos\n  (16/17 solo diffs FP conocidos), estrés OK, `ctest` 60/60 en ambas\n  builds y modos, y cross-build ARM64 *plain* también enlaza.\n- [x] **Fase 8.4** — Cierre del núcleo aritmético ARM64 (ABI 17) y\n  preparación Android: núcleo de `emit_add32c/sub32c` vía `alu_imm_seq`\n  con el patrón de materialización de `emit_cmp32c` (PEND/AF ya\n  materializan `s5`; si el núcleo es por registro y nadie lo hizo, MOV\n  previo); núcleos 8-bit de `emit_add8c` (ADDw_U12) y `emit_sub8c`\n  (SUBw_U12); `emit_or8c/and8c` unificados como en 8.2 (AND8 con\n  setflags solo si ZF) y palabra de máscara de `emit_xor8c` (la vía\n  materializada delega en `emit_xor8`/`EORx_REG`, quirk preservado);\n  nuevo `emit_cmp8c` para `CMP AL,Ib`/`CMP Eb,Ib`; y palabras\n  LSL#16/#24 de `emit_cmp16/test16/cmp8/test8` (+ ramas LSL de\n  `test16c/test8c`) vía helpers `tw_emit_*` con FFI `addsub_reg_word`/\n  `logic_reg_word` y fallback a macros C en plain. Auditoría Android:\n  sin dependencias glibc (syscalls genéricas aarch64 en alloc/elf,\n  `getenv` compatible con Bionic), `cargo check --target\n  aarch64-linux-android` limpio y sin advertencias (se limpiaron los\n  18 warnings preexistentes), y comandos de cross-build NDK + flags de\n  baja RAM documentados en la sección ARM64/Android. Verificado:\n  test01–15, 18–20, 38 y estrés byte-idénticos bajo QEMU (16/17 solo\n  diffs FP conocidos), `ctest` 60/60 en ambas builds y modos, y\n  cross-builds ARM64 Rust y plain enlazando.\n- [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
 ## Baseline Fase 0 (2026-12-14, host x86_64, `sleep 5` bajo Box64)
@@ -302,16 +302,64 @@ En una máquina ARM64 nativa:
 cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBOX64_RUST_CORE=ON
 ```
 
-Migración cruzada desde x86_64, solo para verificar que el crate Rust
-compila para ARM64 (aún falta toolchain C cruzado + QEMU):
+Migración cruzada desde x86_64 (pipeline completo de la Fase 8.1:
+toolchain oficial de ARM + QEMU user-mode):
 
 ```sh
-cargo build --release --target aarch64-unknown-linux-gnu \
-      --manifest-path rust_core/Cargo.toml
+export PATH="$HOME/.cargo/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"
+TC=/ruta/a/arm-gnu-toolchain-13.3.rel1-x86_64-aarch64-none-linux-gnu
+export PATH="$TC/bin:$PATH"
+cmake -S . -B build-aarch64 -G Ninja \
+      -DCMAKE_MAKE_PROGRAM=/home/linuxbrew/.linuxbrew/bin/ninja \
+      "-DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/aarch64-linux-gnu-toolchain.cmake" \
+      "-DCROSS_PREFIX=$TC/bin/aarch64-none-linux-gnu-" \
+      -DARM_DYNAREC=ON -DBOX64_RUST_CORE=ON \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-aarch64 -j"$(nproc)"
+qemu-aarch64-static -L $TC/aarch64-none-linux-gnu/libc \
+      ./build-aarch64/box64 --version
 ```
 
-Android/Termux: todavía no soportado (haría falta el target
-`aarch64-linux-android` con el NDK); el flag lo bloquea con un error claro.
+(Ojo: entrecomilla las rutas si el workspace contiene espacios.)
+
+### Android (NDK, aarch64-linux-android)
+
+El crate Rust no tiene dependencias de glibc: `Cargo.toml` no declara
+ningún crate externo, el allocator y el mapeo de ELFs usan syscalls
+directas con los números genéricos de kernel para aarch64 (mmap 222,
+munmap 215, openat 56, close 57, lseek 62 — los mismos en Android) y
+`cargo check --target aarch64-linux-android` compila sin advertencias.
+El `getenv` de `env.rs` existe en Bionic sin cambios de semántica.
+
+```sh
+export ANDROID_NDK=/opt/android-ndk-r26
+rustup target add aarch64-linux-android
+cmake -S . -B build-android -G Ninja \
+      -DCMAKE_MAKE_PROGRAM=/home/linuxbrew/.linuxbrew/bin/ninja \
+      "-DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/android-aarch64-toolchain.cmake" \
+      -DANDROID=ON -DARM_DYNAREC=ON -DBOX64_RUST_CORE=ON \
+      -DBOX64_RUST_TARGET=aarch64-linux-android \
+      -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build-android -j"$(nproc)"
+```
+
+El fichero toolchain Android falla con un error claro si no encuentra
+el NDK (`$ANDROID_NDK`, `-DANDROID_NDK=` o `$ANDROID_HOME/ndk/*`).
+`BOX64_RUST_TARGET` selecciona el triple de Rust acorde al nivel de API
+(26 por defecto en el toolchain).
+
+Entornos con poca RAM (Android/Termux): compila bloques dynarec más
+pequeños y sin fences fuertes de memoria salvo necesidad:
+
+```sh
+BOX64_DYNAREC_BIGBLOCK=0 BOX64_DYNAREC_STRONGMEM=0 ./box64 ...
+```
+
+`BOX64_DYNAREC_BIGBLOCK=0` evita extender bloques a través de
+instrucciones siguientes (menos memoria de código JIT retenida);
+`BOX64_DYNAREC_STRONGMEM=0` usa el nivel de fence más débil (más
+rápido y con menos presión, a costa de posibles races en invitados
+multihilo con memoria compartida — déjalo activo en cuanto haya duda).
 
 ## Cómo añadir una función Rust llamada desde C
 

@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 16
+#define BOX64_RUST_ABI_VERSION 17
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -1368,6 +1368,40 @@ int box64_rust_arm64_tst_imm_seq(int is64,
                                  int64_t imm,
                                  uint32_t *out_words,
                                  uint32_t *out_n);
+
+/**
+ * FFI palabra única ADD/SUB registro (con shift tipo/imm6): 0 ok,
+ * -1 error (salida intacta). Para núcleos tipo `SUBSw_REG_LSL`.
+ *
+ * # Safety (C side)
+ * `out_word` válido o nulo (nulo ⇒ solo validación).
+ */
+int box64_rust_arm64_addsub_reg_word(int sf,
+                                     int sub,
+                                     int setflags,
+                                     uint8_t shift_type,
+                                     uint8_t rm,
+                                     uint8_t imm6,
+                                     uint8_t rn,
+                                     uint8_t rd,
+                                     uint32_t *out_word);
+
+/**
+ * FFI palabra única lógica registro (con shift): 0 ok, -1 error.
+ * Para núcleos tipo `ANDSw_REG_LSL` (opc=3, shift=LSL, imm6=16/24).
+ *
+ * # Safety (C side)
+ * `out_word` válido o nulo (nulo ⇒ solo validación).
+ */
+int box64_rust_arm64_logic_reg_word(int sf,
+                                    uint8_t opc,
+                                    uint8_t shift_type,
+                                    int neg,
+                                    uint8_t rm,
+                                    uint8_t imm6,
+                                    uint8_t rn,
+                                    uint8_t rd,
+                                    uint32_t *out_word);
 
 /**
  * FFI parcheo B/BL (imm26): 0 ok, -1 fuera de rango (palabra intacta).

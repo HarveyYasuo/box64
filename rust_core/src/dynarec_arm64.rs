@@ -662,7 +662,7 @@ pub fn alu_imm_seq(
             }
             let sh = imm as u32;
             let w = match op {
-                BOX64_ARM64_ALU_SHL => bfm_imm(sf, 0b10, (bits as u32 - sh) % (bits as u32), (bits as u32 - 1 - sh), src, dst)?,
+                BOX64_ARM64_ALU_SHL => bfm_imm(sf, 0b10, (bits as u32 - sh) % (bits as u32), bits as u32 - 1 - sh, src, dst)?,
                 BOX64_ARM64_ALU_SHR => bfm_imm(sf, 0b10, sh, bits as u32 - 1, src, dst)?,
                 _ => bfm_imm(sf, 0b00, sh, bits as u32 - 1, src, dst)?,
             };
@@ -827,6 +827,62 @@ pub unsafe extern "C" fn box64_rust_arm64_tst_imm_seq(
                 if !out_n.is_null() {
                     *out_n = n as u32;
                 }
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+/// FFI palabra única ADD/SUB registro (con shift tipo/imm6): 0 ok,
+/// -1 error (salida intacta). Para núcleos tipo `SUBSw_REG_LSL`.
+///
+/// # Safety (C side)
+/// `out_word` válido o nulo (nulo ⇒ solo validación).
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_addsub_reg_word(
+    sf: c_int,
+    sub: c_int,
+    setflags: c_int,
+    shift_type: u8,
+    rm: u8,
+    imm6: u8,
+    rn: u8,
+    rd: u8,
+    out_word: *mut u32,
+) -> c_int {
+    match addsub_reg(sf != 0, sub != 0, setflags != 0, shift_type, rm, imm6, rn, rd) {
+        Ok(w) => {
+            if !out_word.is_null() {
+                unsafe { *out_word = w };
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+/// FFI palabra única lógica registro (con shift): 0 ok, -1 error.
+/// Para núcleos tipo `ANDSw_REG_LSL` (opc=3, shift=LSL, imm6=16/24).
+///
+/// # Safety (C side)
+/// `out_word` válido o nulo (nulo ⇒ solo validación).
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_logic_reg_word(
+    sf: c_int,
+    opc: u8,
+    shift_type: u8,
+    neg: c_int,
+    rm: u8,
+    imm6: u8,
+    rn: u8,
+    rd: u8,
+    out_word: *mut u32,
+) -> c_int {
+    match logic_reg(sf != 0, opc, shift_type, neg != 0, rm, imm6, rn, rd) {
+        Ok(w) => {
+            if !out_word.is_null() {
+                unsafe { *out_word = w };
             }
             0
         }
@@ -1539,6 +1595,55 @@ mod tests {
         assert_eq!(w, keep);
         assert_eq!(unsafe { box64_rust_arm64_patch_cbz(std::ptr::null_mut(), 16) }, -1);
         assert_eq!(unsafe { box64_rust_arm64_patch_b(std::ptr::null_mut(), 16) }, -1);
+    }
+
+    #[test]
+    fn palabras_registro_y_lsl16_24() {
+        // SUBSw_REG_LSL (cmp16/test16, LSL #16) vía FFI
+        let mut w = 0u32;
+        let rc = unsafe { box64_rust_arm64_addsub_reg_word(0, 1, 1, 0, 2, 16, 5, 5, &mut w) };
+        assert_eq!((rc, w), (0, 0x6B02_40A5));
+        // SUBw_REG (sin flags)
+        let rc = unsafe { box64_rust_arm64_addsub_reg_word(0, 1, 0, 0, 2, 0, 1, 5, &mut w) };
+        assert_eq!((rc, w), (0, 0x4B02_0025));
+        // ANDSw_REG_LSL (test8, LSL #24)
+        let rc = unsafe { box64_rust_arm64_logic_reg_word(0, 3, 0, 0, 2, 24, 3, 3, &mut w) };
+        assert_eq!((rc, w), (0, 0x6A02_6063));
+        // ANDw_REG
+        let rc = unsafe { box64_rust_arm64_logic_reg_word(0, 0, 0, 0, 2, 0, 1, 3, &mut w) };
+        assert_eq!((rc, w), (0, 0x0A02_0023));
+        // Errores: imm6 fuera de rango (32 bits) deja la salida intacta
+        let keep = w;
+        let rc = unsafe { box64_rust_arm64_logic_reg_word(0, 0, 0, 0, 2, 32, 1, 3, &mut w) };
+        assert_eq!(rc, -1);
+        assert_eq!(w, keep);
+        // LSLw/LSRw #16 y #24 vía planificador de shifts (UBFM 32 bits)
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SHL, false, false, 5, 1, 2, 16).unwrap();
+        assert_eq!((n, w[0]), (1, 0x5310_3C25));
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SHL, false, false, 3, 1, 2, 24).unwrap();
+        assert_eq!((n, w[0]), (1, 0x5308_1C23));
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SHR, false, false, 5, 5, 2, 24).unwrap();
+        assert_eq!((n, w[0]), (1, 0x5318_7CA5));
+        // ADD8/SUB8: imm8 cabe siempre en imm12 (ADDw_U12 directo)
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_ADD, false, false, 1, 1, 4, 0xFF).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(w[0], addsub_imm(false, false, false, false, 0xFF, 1, 1).unwrap());
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SUB, false, false, 1, 1, 4, 0x80).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(w[0], addsub_imm(false, true, false, false, 0x80, 1, 1).unwrap());
+        // ORR8: patrón 0xFF duplicado a 32 bits es bitmask válido (1 palabra)
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_OR, false, false, 1, 1, 3, 0xFF).unwrap();
+        assert_eq!(n, 1);
+        let m = convert_bitmask(0x0000_00FF_0000_00FF);
+        assert_ne!(m, 0);
+        let expect = (0b01u32 << 29)
+            | (0b100100 << 23)
+            | (((m >> 12) & 1) as u32) << 22
+            | ((m & 0x3f) as u32) << 16
+            | (((m >> 6) & 0x3f) as u32) << 10
+            | (1 << 5)
+            | 1;
+        assert_eq!(w[0], expect);
     }
 
     #[test]

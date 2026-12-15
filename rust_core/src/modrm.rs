@@ -15,7 +15,6 @@
 //! igual que con los `F8`/`F32S` originales.
 
 use crate::emu::Box64X64Emu;
-use core::ffi::{c_int, c_void};
 
 /// Modo de direccionamiento efectivo (de `rex.is32bits`/`rex.is67`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

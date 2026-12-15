@@ -109,6 +109,7 @@ pub(crate) const D_SHRD64: i32 = 85;
 pub(crate) const D_SHLD16: i32 = 86;
 pub(crate) const D_SHLD32: i32 = 87;
 pub(crate) const D_SHLD64: i32 = 88;
+#[allow(dead_code)]
 pub(crate) const D_UNKNOWN: i32 = 89;
 
 // Bits de eflags (x64flags_t.x64)
@@ -217,16 +218,27 @@ impl Default for Box64X64Emu {
 
 /// Offsets del prefijo exportados a C para los `_Static_assert` de layout
 /// (cbindgen los emite como `#define` si el struct sale opaco).
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_EFLAGS_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, eflags);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_IP_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, ip);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_YMM256_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, ymm256);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_X87_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, x87);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_MMX_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, mmx);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_SW_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, sw);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_DF_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, df);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_OP1_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, op1);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_OP2_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, op2);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_RES_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, res);
+#[allow(dead_code)]
 pub(crate) const BOX64_X64EMU_PREFIX_SIZE: usize = core::mem::size_of::<Box64X64Emu>();
 
 pub(crate) fn set_flag(e: &mut Box64X64Emu, bit: u64, cond: bool) {

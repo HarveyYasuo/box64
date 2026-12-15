@@ -409,6 +409,19 @@ void emit_or8(dynarec_arm_t* dyn, int ninst, int s1, int s2, int s3, int s4)
 // emit OR8 instruction, from s1 , constant c, store result in s1 using s3 and s4 as scratch
 void emit_or8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int s3, int s4)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.4 (Rust): núcleo ORR8 (bitmask o materializar+reg)
+    // planificado en Rust; postlude idéntico al de emit_or8.
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_OR, 0, 0, s1, s1, s3, c, words, &n)==0) {
+            IFX(X_PEND) { SET_DF(s4, d_or8); } else { SET_DFNONE(); }
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+            goto rust_logic8_done;
+        }
+    }
+#endif
     int mask = convert_bitmask_w(c);
     if(!mask) {
         MOV32w(s3, c);
@@ -421,6 +434,9 @@ void emit_or8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int s3, int s4)
         SET_DFNONE();
     }
     ORRw_mask(s1, s1, mask&0x3F, (mask>>6)&0x3F);
+#ifdef BOX64_WITH_RUST_CORE
+    rust_logic8_done:
+#endif
     IFX(X_PEND) {
         STRB_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
@@ -471,7 +487,22 @@ void emit_xor8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int s3, int s4
     } else {
         SET_DFNONE();
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.4 (Rust): palabra EORw_mask planificada. La vía
+    // materializada (arriba) delega en emit_xor8 (EORx_REG), quirk
+    // upstream que se preserva intacto.
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_XOR, 0, 0, s1, s1, s3, c, words, &n)==0 && n==1) {
+            EMIT(words[0]);
+        } else {
+            EORw_mask(s1, s1, mask&0x3F, (mask>>6)&0x3F);
+        }
+    }
+#else
     EORw_mask(s1, s1, mask&0x3F, (mask>>6)&0x3F);
+#endif
     IFX(X_PEND) {
         STRB_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
@@ -528,6 +559,21 @@ void emit_and8(dynarec_arm_t* dyn, int ninst, int s1, int s2, int s3, int s4)
 // emit AND8 instruction, from s1 , constant c, store result in s1 using s3 and s4 as scratch
 void emit_and8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int s3, int s4)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.4 (Rust): ver emit_or8c. AND8 usa setflags solo con ZF
+    // (IFX(X_ZF) en emit_and8/emit_and8c, no como en AND32).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        int setf = 0;
+        IFX(X_ZF) setf = 1;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_AND, 0, setf, s1, s1, s3, c, words, &n)==0) {
+            IFX(X_PEND) { SET_DF(s4, d_and8); } else { SET_DFNONE(); }
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+            goto rust_logic8_done;
+        }
+    }
+#endif
     int mask = convert_bitmask_w(c);
     if(!mask) {
         MOV32w(s3, c);
@@ -544,6 +590,9 @@ void emit_and8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int s3, int s4
     } else {
         ANDw_mask(s1, s1, mask&0x3F, (mask>>6)&0x3F);
     }
+#ifdef BOX64_WITH_RUST_CORE
+    rust_logic8_done:
+#endif
     IFX(X_PEND) {
         STRB_U12(s1, xEmu, offsetof(x64emu_t, res));
     }

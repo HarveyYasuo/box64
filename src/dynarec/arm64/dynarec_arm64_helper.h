@@ -1255,6 +1255,7 @@
 #define emit_cmp16      STEPNAME(emit_cmp16)
 #define emit_cmp32      STEPNAME(emit_cmp32)
 #define emit_cmp32c     STEPNAME(emit_cmp32c)
+#define emit_cmp8c      STEPNAME(emit_cmp8c)
 #define emit_cmp8_0     STEPNAME(emit_cmp8_0)
 #define emit_cmp16_0    STEPNAME(emit_cmp16_0)
 #define emit_cmp32_0    STEPNAME(emit_cmp32_0)
@@ -1438,6 +1439,7 @@ void call_d(dynarec_arm_t* dyn, int ninst, arm64_consts_t fnc, int ret, int arg1
 void call_n(dynarec_arm_t* dyn, int ninst, void* fnc, int w, uintptr_t retaddr);
 void grab_segdata(dynarec_arm_t* dyn, uintptr_t addr, int ninst, int reg, int segment);
 void emit_cmp8(dynarec_arm_t* dyn, int ninst, int s1, int s2, int s3, int s4, int s5);
+void emit_cmp8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int scratch, int s3, int s4, int s5);
 void emit_cmp16(dynarec_arm_t* dyn, int ninst, int s1, int s2, int s3, int s4, int s5);
 void emit_cmp32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3, int s4, int s5);
 void emit_cmp32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int scratch, int s3, int s4, int s5);

@@ -37,9 +37,11 @@ fn raise_div0(e: &mut Box64X64Emu) {
 }
 
 // Registros AX/DX y sus mitades (índices _RAX=0, _RDX=2 de regs.h).
+#[allow(dead_code)]
 fn ax(e: &Box64X64Emu) -> u16 {
     e.regs[0] as u16
 }
+#[allow(dead_code)]
 fn dx(e: &Box64X64Emu) -> u16 {
     e.regs[2] as u16
 }

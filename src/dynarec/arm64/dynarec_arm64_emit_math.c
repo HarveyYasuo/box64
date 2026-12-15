@@ -119,6 +119,37 @@ void emit_add32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
         ORRxw_REG(s3, s1, s5);      // s3 = op1 | op2
         ANDxw_REG(s4, s1, s5);      // s4 = op1 & op2
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.4 (Rust): núcleo ADD(S) planificado en Rust (imm12 o
+    // materializar+reg). PEND/AF ya materializaron s5 arriba cuando lo
+    // necesitan; si el núcleo es por registro y nadie materializó, se
+    // materializa aquí (patrón de emit_sub32c/emit_cmp32c).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        int setf = 0;
+        IFX(X_ALL) setf = 1;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_ADD, rex.w, setf, s1, s1, s5, c, words, &n)==0 && n) {
+            if(n>1) {
+                IFX(X_PEND|X_AF) {} else {MOV64xw(s5, c);}
+            }
+            EMIT(words[n-1]);
+        } else if(c>=0 && c<0x1000) {
+            IFX(X_ALL) {
+                ADDSxw_U12(s1, s1, c);
+            } else {
+                ADDxw_U12(s1, s1, c);
+            }
+        } else {
+            IFX(X_PEND|X_AF) {} else {MOV64xw(s5, c);}
+            IFX(X_ALL) {
+                ADDSxw_REG(s1, s1, s5);
+            } else {
+                ADDxw_REG(s1, s1, s5);
+            }
+        }
+    }
+#else
     if(c>=0 && c<0x1000) {
         IFX(X_ALL) {
             ADDSxw_U12(s1, s1, c);
@@ -133,6 +164,7 @@ void emit_add32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
             ADDxw_REG(s1, s1, s5);
         }
     }
+#endif
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
@@ -270,6 +302,34 @@ void emit_sub32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
         ORNxw_REG(s3, s5, s1);      // s3 = ~op1 | op2
         BICxw_REG(s4, s5, s1);      // s4 = ~op1 & op2
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.4 (Rust): ver emit_add32c (núcleo SUB(S) planificado).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        int setf = 0;
+        IFX(X_ALL) setf = 1;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SUB, rex.w, setf, s1, s1, s5, c, words, &n)==0 && n) {
+            if(n>1) {
+                IFX(X_PEND|X_AF) {} else {MOV64xw(s5, c);}
+            }
+            EMIT(words[n-1]);
+        } else if(c>=0 && c<0x1000) {
+            IFX(X_ALL) {
+                SUBSxw_U12(s1, s1, c);
+            } else {
+                SUBxw_U12(s1, s1, c);
+            }
+        } else {
+            IFX(X_PEND|X_AF) {} else {MOV64xw(s5, c);}
+            IFX(X_ALL) {
+                SUBSxw_REG(s1, s1, s5);
+            } else {
+                SUBxw_REG(s1, s1, s5);
+            }
+        }
+    }
+#else
     if(c>=0 && c<0x1000) {
         IFX(X_ALL) {
             SUBSxw_U12(s1, s1, c);
@@ -284,6 +344,7 @@ void emit_sub32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
             SUBxw_REG(s1, s1, s5);
         }
     }
+#endif
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
@@ -407,7 +468,20 @@ void emit_add8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int s3, int s4
         ORRw_REG(s3, s1, s4);       // s3 = op1 | op2
         ANDw_REG(s4, s1, s4);       // s4 = op1 & op2
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.4 (Rust): núcleo ADDw_U12 planificado en Rust (c cabe siempre).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_ADD, 0, 0, s1, s1, s4, c, words, &n)==0 && n==1) {
+            EMIT(words[0]);
+        } else {
+            ADDw_U12(s1, s1, c);
+        }
+    }
+#else
     ADDw_U12(s1, s1, c);
+#endif
 
     IFX(X_AF|X_OF) {
         BICw_REG(s3, s3, s1);   // s3 = (op1 | op2) & ~ res
@@ -497,11 +571,29 @@ void emit_sub8c(dynarec_arm_t* dyn, int ninst, int s1, uint8_t c, int s3, int s4
         ORRw_REG(s3, s3, s5);    // s3 = ~op1 | op2
         BICw_REG(s4, s5, s1);    // s4 = ~op1 & op2
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.4 (Rust): núcleo SUB8 planificado (SUBw_U12; s5 ya
+    // materializado arriba si X_ALL|PEND lo necesita para AF/op2).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SUB, 0, 0, s1, s1, s5, c, words, &n)==0 && n==1) {
+            EMIT(words[0]);
+        } else if(1) {
+            IFX(X_ALL) {
+                SUBw_REG(s1, s1, s5);
+            } else {
+                SUBw_U12(s1, s1, c);
+            }
+        }
+    }
+#else
     IFX(X_ALL) {
         SUBw_REG(s1, s1, s5);
     } else {
         SUBw_U12(s1, s1, c);
     }
+#endif
     IFX(X_PEND) {
         STRB_U12(s1, xEmu, offsetof(x64emu_t, res));
     }

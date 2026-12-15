@@ -36,6 +36,7 @@ const PT_LOAD: u32 = 1;
 const PT_TLS: u32 = 7;
 const PT_GNU_STACK: u32 = 0x6474_e551;
 const PN_XNUM: u16 = 0xffff;
+#[allow(dead_code)]
 const SHN_UNDEF: u16 = 0;
 const SHN_XINDEX: u16 = 0xffff;
 
@@ -558,6 +559,7 @@ pub unsafe extern "C" fn box64_rust_elf_section_name(
 // Fase 4.2: mapeo del fichero completo (solo lectura) y relocalizaciones
 // ---------------------------------------------------------------------------
 
+#[allow(dead_code)]
 const DT_SYMTAB: i64 = 6;
 
 /// Syscalls directos para abrir/medir/cerrar sin pasar por los símbolos
