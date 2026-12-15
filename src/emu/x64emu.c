@@ -20,6 +20,9 @@
 #include "bridge.h"
 #ifdef HAVE_TRACE
 #include "x64trace.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #endif
 #include "custommem.h"
 // for the applyFlushTo0
@@ -669,8 +672,32 @@ void applyFlushTo0(x64emu_t* emu)
 
 #define PARITY(x) (((emu->x64emu_parity_tab[(x) / 32] >> ((x) % 32)) & 1) == 0)
 #define XOR2(x)   (((x) ^ ((x) >> 1)) & 0x1)
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 6.1 (Rust): el espejo Box64X64Emu (prefijo de x64emu_t hasta `res`)
+// debe coincidir byte a byte; si no, fallar la compilación, nunca corromper.
+_Static_assert(sizeof(Box64X64Emu) == offsetof(x64emu_t, res) + sizeof(multiuint_t), "Box64X64Emu prefix size mismatch");
+_Static_assert(offsetof(Box64X64Emu, regs) == offsetof(x64emu_t, regs), "regs offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, eflags) == offsetof(x64emu_t, eflags), "eflags offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, ip) == offsetof(x64emu_t, ip), "ip offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, ymm256) == offsetof(x64emu_t, ymm256), "ymm256 offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, x87) == offsetof(x64emu_t, x87), "x87 offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, mmx) == offsetof(x64emu_t, mmx), "mmx offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, sw) == offsetof(x64emu_t, sw), "sw offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, df) == offsetof(x64emu_t, df), "df offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, op1) == offsetof(x64emu_t, op1), "op1 offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, op2) == offsetof(x64emu_t, op2), "op2 offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, res) == offsetof(x64emu_t, res), "res offset mismatch");
+#endif
+
 void UpdateFlags(x64emu_t* emu)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 6.1 (Rust): motor de flags diferidas sobre el propio contexto
+    // (0 copias, 0 asignaciones). El log de d_unknown se conserva en C.
+    if(emu->df == d_unknown)
+        printf_log(LOG_NONE, "%p trying to evaluate Unknown deferred Flags\n", (void*)R_RIP);
+    box64_rust_update_flags((Box64X64Emu*)emu, BOX64ENV(cputype));
+#else
     uint64_t cc;
     uint64_t lo, hi;
     uint64_t bc;
@@ -1677,6 +1704,7 @@ void UpdateFlags(x64emu_t* emu)
             break;
     }
     RESET_FLAGS(emu);
+#endif
 }
 
 void free_tlsdatasize(void* p)

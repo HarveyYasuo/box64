@@ -28,6 +28,8 @@ pub mod blocks;
 pub mod elf;
 /// Fase 5: hashes de símbolos ELF + diccionario de símbolos.
 pub mod symbols;
+/// Fase 6.1: espejo prefijo de x64emu_t + UpdateFlags.
+pub mod emu;
 
 /// Fase 3.4: el `MmapAllocator` pasa a ser el asignador global del crate.
 /// A partir de aquí **ninguna** asignación de Rust (incluidos los nodos del
@@ -39,7 +41,7 @@ static GLOBAL: alloc::MmapAllocator = alloc::MmapAllocator::new();
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.
-pub const BOX64_RUST_ABI_VERSION: u32 = 8;
+pub const BOX64_RUST_ABI_VERSION: u32 = 9;
 
 /// Human-readable version string, without a trailing NUL.
 const VERSION: &[u8] = b"box64_rust_core 0.1.0";
@@ -128,14 +130,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_version_is_eight() {
+    fn abi_version_is_nine() {
         // 1: Fase 1 (version + parse_bool). 2: Fase 2.1 (Box64EnvConfig).
         // 3: Fase 3.1 (Box64ProtMap). 4: Fase 3.2 (RangeMap genérico +
         // Box64AllMemMap). 5: Fase 3.5 (U64Map, DbSizesMap, blocks storage).
         // 6: Fase 4.1 (parser ELF64 zero-copy + huella de carga).
         // 7: Fase 4.2 (Box64ElfFile mmap + validación de relocalizaciones).
         // 8: Fase 5 (hashes ELF + Box64SymbolMap).
-        assert_eq!(box64_rust_core_abi_version(), 8);
+        // 9: Fase 6.1 (Box64X64Emu prefijo + UpdateFlags).
+        assert_eq!(box64_rust_core_abi_version(), 9);
     }
 
     #[test]
