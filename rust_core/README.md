@@ -46,6 +46,28 @@ y el ruido entre corridas es de ±150 KiB: el parseo de entorno en Rust
 no añade una subida significativa, pero con esta carga mínima tampoco se
 puede afirmar que se mantenga ≤9 404 KiB en cada corrida.
 
+### Estrés sintético (Fase 3.1)
+
+`stress_mmap.c` (20 000 `mmap`, 50 000 `malloc`, `mprotect` y `munmap`,
+reteniendo memoria 3 s) compilado con `gcc -O2` y medido con
+`measure_baseline.sh` en ambas builds (corridas interleaved):
+
+| Ejecutable | RSS máx observado |
+|---|---|
+| Nativo (sin Box64) | 95 140 KiB |
+| Box64 plain (C) | 102 448 – 123 408 KiB |
+| Box64 + Rust core | 110 968 – 128 348 KiB |
+
+Los rangos se solapan: con esta metodología (muestreo cada 100 ms) no se
+puede atribuir un delta de RSS fiable a la migración del rastreador. Lo
+que sí mejoró de forma clara es el tiempo de CPU bajo estrés (0,11 s
+frente a 0,16 s del rbtree C en la misma carga; una primera versión con
+`retain()` sobre todo el mapa tardaba 3,2 s y se descartó).
+
+Lección de diseño: lo que contaba no era la estructura (`BTreeMap` vs
+rbtree) sino el algoritmo de borrado por rangos — `split_at` acotado +
+`extract_if` sobre `[start, end)` en vez de recorrer el mapa entero.
+
 ## Compilar
 
 ### Desarrollo en x86_64 (este host)

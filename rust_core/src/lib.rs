@@ -18,10 +18,12 @@ use core::ffi::{c_char, c_int};
 /// Fase 2.1: variables de entorno simples `BOX64_*`
 /// (`Box64EnvConfig` + `box64_rust_load_env_config`).
 pub mod env;
+/// Fase 3.1: mapa de intervalos de protecciones (`memprot`).
+pub mod protmap;
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.
-pub const BOX64_RUST_ABI_VERSION: u32 = 2;
+pub const BOX64_RUST_ABI_VERSION: u32 = 3;
 
 /// Human-readable version string, without a trailing NUL.
 const VERSION: &[u8] = b"box64_rust_core 0.1.0";
@@ -110,9 +112,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_version_is_two() {
+    fn abi_version_is_three() {
         // 1: Fase 1 (version + parse_bool). 2: Fase 2.1 (Box64EnvConfig).
-        assert_eq!(box64_rust_core_abi_version(), 2);
+        // 3: Fase 3.1 (Box64ProtMap, mapa de protecciones).
+        assert_eq!(box64_rust_core_abi_version(), 3);
     }
 
     #[test]

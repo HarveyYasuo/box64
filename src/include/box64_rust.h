@@ -11,7 +11,12 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 2
+#define BOX64_RUST_ABI_VERSION 3
+
+/**
+ * Mapa de intervalos `[start, end) -> valor` (protección, en la práctica).
+ */
+typedef struct Box64ProtMap Box64ProtMap;
 
 /**
  * Valores enteros/booleanos de las variables `BOX64_*` simples, espejo de
@@ -249,3 +254,63 @@ int box64_rust_parse_bool(const char *value, uintptr_t len);
  * concurrentes al mismo struct.
  */
 void box64_rust_load_env_config(struct Box64EnvConfig *out_cfg);
+
+/**
+ * Crea un mapa de protecciones vacío. Nunca devuelve nulo en la práctica
+ * (`Box::new` aborta si no hay memoria, coherente con `panic = "abort"`).
+ */
+struct Box64ProtMap *box64_rust_prot_map_new(void);
+
+/**
+ * Libera un mapa creado con `box64_rust_prot_map_new` (nulo = no-op).
+ *
+ * # Safety (C side)
+ * `map` debe ser un puntero de `box64_rust_prot_map_new` sin liberar aún.
+ */
+void box64_rust_prot_map_free(struct Box64ProtMap *map);
+
+/**
+ * `rb_set` sobre el mapa. Devuelve 0 si ok, -1 si el mapa es nulo.
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+int box64_rust_prot_set(struct Box64ProtMap *map, uint64_t start, uint64_t end, uint32_t value);
+
+/**
+ * `rb_unset` sobre el mapa. Devuelve 0 si ok, -1 si el mapa es nulo.
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+int box64_rust_prot_unset(struct Box64ProtMap *map, uint64_t start, uint64_t end);
+
+/**
+ * `rb_get` sobre el mapa (0 si nulo o sin intervalo contenedor).
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+uint32_t box64_rust_prot_get(struct Box64ProtMap *map, uint64_t addr);
+
+/**
+ * `rb_get_end` sobre el mapa: devuelve 1 si `addr` está contenido
+ * (`*out_value`/`*out_end` = valor/fin del intervalo) y 0 si no
+ * (`*out_value` = 0, `*out_end` = siguiente start o `u64::MAX`).
+ * Los punteros de salida pueden ser nulos.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo; los punteros de salida válidos o nulos.
+ */
+int box64_rust_prot_get_end(struct Box64ProtMap *map,
+                            uint64_t addr,
+                            uint32_t *out_value,
+                            uint64_t *out_end);
+
+/**
+ * Número de intervalos del mapa (0 si nulo). Útil para tests/depuración.
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+uintptr_t box64_rust_prot_len(struct Box64ProtMap *map);

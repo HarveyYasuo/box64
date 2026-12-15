@@ -10,13 +10,14 @@ description = "Rust core for Box64 (incremental migration, fase 1: FFI scaffoldi
 name = "box64_rust"
 crate-type = ["staticlib"]
 
-# Release profile tuned for a mobile FFI staticlib: maximum optimization,
-# whole-program LTO, single codegen unit and no unwinding across the C ABI
-# boundary (a panic in Rust aborts instead of unwinding into C frames).
-# The dev profile intentionally keeps panic = "unwind" so `cargo test` works.
+# Release profile tuned for a mobile FFI staticlib: size optimization,
+# whole-program (fat) LTO, single codegen unit and no unwinding across
+# the C ABI boundary (a panic in Rust aborts instead of unwinding into
+# C frames). The dev profile intentionally keeps panic = "unwind" so
+# `cargo test` works.
 [profile.release]
-opt-level = 3
-lto = true
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true

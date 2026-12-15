@@ -26,6 +26,9 @@
 #include "khash.h"
 #include "threads.h"
 #include "rbtree.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "mysignal.h"
 #include "mypthread.h"
 #ifdef DYNAREC
@@ -82,6 +85,22 @@ pthread_mutex_t     mutex_mmap;
 #endif
 //#define TRACE_MEMSTAT
 rbtree_t* memprot = NULL;
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 3.1 (Rust): el rastreador de protecciones `memprot` vive en el
+// mapa de intervalos Rust (box64_rust_prot_*). Los shims de abajo hacen
+// que el resto de este fichero no necesite saber qué backend se usa;
+// sin el flag se sigue usando el rbtree original.
+static Box64ProtMap* memprot_rust = NULL;
+#define memprot_set(start, end, prot)      box64_rust_prot_set(memprot_rust, (start), (end), (prot))
+#define memprot_unset(start, end)          box64_rust_prot_unset(memprot_rust, (start), (end))
+#define memprot_get(addr)                  box64_rust_prot_get(memprot_rust, (addr))
+#define memprot_get_end(addr, val, end)    box64_rust_prot_get_end(memprot_rust, (addr), (val), (end))
+#else
+#define memprot_set(start, end, prot)      memprot_set((start), (end), (prot))
+#define memprot_unset(start, end)          memprot_unset((start), (end))
+#define memprot_get(addr)                  memprot_get((addr))
+#define memprot_get_end(addr, val, end)    memprot_get_end((addr), (val), (end))
+#endif
 // guest 4K page permissions for hosts with larger pages.
 static rbtree_t* memprot_guest = NULL;
 // guest 4K pages contain source code that the dynarec wants to write-protect
@@ -2290,7 +2309,7 @@ static int guestPageHasWrite_locked(uintptr_t guest_page)
         uint32_t prot = 0;
         uintptr_t bend = guest_end;
         if (!memprot_guest || !rb_get_end(memprot_guest, scan, &prot, &bend)) {
-            prot = rb_get(memprot, scan) & ~PROT_CUSTOM;
+            prot = memprot_get(scan) & ~PROT_CUSTOM;
             if (!prot)
                 prot = PROT_READ | PROT_WRITE | PROT_EXEC;
         }
@@ -2345,9 +2364,9 @@ static void liftWriteProtection_locked(uintptr_t cur, uintptr_t bend, uint32_t p
         if (bend > cur && page < bend && page + X86_PAGE_SIZE > cur) continue;
         uint32_t gprot;
         uintptr_t gend;
-        if (!rb_get_end(memprot, page, &gprot, &gend) || !(gprot & (PROT_DYNAREC | PROT_DYNAREC_R)) || (gprot & PROT_NEVERCLEAN))
+        if (!memprot_get_end(page, &gprot, &gend) || !(gprot & (PROT_DYNAREC | PROT_DYNAREC_R)) || (gprot & PROT_NEVERCLEAN))
             continue;
-        rb_set(memprot, page, page + X86_PAGE_SIZE, gprot | PROT_NEVERCLEAN | PROT_NEVERCLEAN_MIXED);
+        memprot_set(page, page + X86_PAGE_SIZE, gprot | PROT_NEVERCLEAN | PROT_NEVERCLEAN_MIXED);
         cleanDBFromAddressRange(page, X86_PAGE_SIZE, 2);
     }
 }
@@ -2360,9 +2379,9 @@ static void flagUnprotectedNeighbours_locked(uintptr_t addr)
         if (page <= addr && addr < page + X86_PAGE_SIZE) continue;
         uint32_t gprot;
         uintptr_t gend;
-        if (!rb_get_end(memprot, page, &gprot, &gend) || !(gprot & (PROT_DYNAREC | PROT_DYNAREC_R)) || (gprot & PROT_NEVERCLEAN))
+        if (!memprot_get_end(page, &gprot, &gend) || !(gprot & (PROT_DYNAREC | PROT_DYNAREC_R)) || (gprot & PROT_NEVERCLEAN))
             continue;
-        rb_set(memprot, page, page + X86_PAGE_SIZE, gprot | PROT_NEVERCLEAN | PROT_NEVERCLEAN_MIXED);
+        memprot_set(page, page + X86_PAGE_SIZE, gprot | PROT_NEVERCLEAN | PROT_NEVERCLEAN_MIXED);
         cleanDBFromAddressRange(page, X86_PAGE_SIZE, 2);
     }
 }
@@ -2404,7 +2423,7 @@ static int applyDBHostPageProtection_locked(uintptr_t cur, uintptr_t bend, uint3
     }
 
     if (prot != old_prot)
-        rb_set(memprot, cur, bend, prot);
+        memprot_set(cur, bend, prot);
 
     int old_mixed = (old_prot & PROT_NEVERCLEAN_MIXED) != 0;
     int new_mixed = (prot & PROT_NEVERCLEAN_MIXED) != 0;
@@ -2429,7 +2448,7 @@ void protectDBJumpTable(uintptr_t addr, size_t size, void* jump, void* ref)
     while(cur!=end) {
         uint32_t prot = 0;
         uintptr_t bend = 0;
-        rb_get_end(memprot, cur, &prot, &bend);
+        memprot_get_end(cur, &prot, &bend);
         if(bend>end)
             bend = end;
         if (applyDBHostPageProtection_locked(cur, bend, prot, addr, addr + size, 1)) {
@@ -2456,7 +2475,7 @@ void protectDB(uintptr_t addr, uintptr_t size)
     while(cur!=end) {
         uint32_t prot = 0;
         uintptr_t bend = 0;
-        rb_get_end(memprot, cur, &prot, &bend);
+        memprot_get_end(cur, &prot, &bend);
         if(bend>end)
             bend = end;
         if (applyDBHostPageProtection_locked(cur, bend, prot, addr, addr + size, 1))
@@ -2487,7 +2506,7 @@ void unprotectDB(uintptr_t addr, size_t size, int mark)
     while(cur!=end) {
         uint32_t prot = 0, oprot;
         uintptr_t bend = 0;
-        if (!rb_get_end(memprot, cur, &prot, &bend)) {
+        if (!memprot_get_end(cur, &prot, &bend)) {
             if(bend>=end) break;
             else {
                 cur = bend;
@@ -2517,7 +2536,7 @@ void unprotectDB(uintptr_t addr, size_t size, int mark)
             }
         }
         if (prot != oprot)
-            rb_set(memprot, cur, bend, prot);
+            memprot_set(cur, bend, prot);
         cur = bend;
     }
     UNLOCK_PROT();
@@ -2535,7 +2554,7 @@ void neverprotectDB(uintptr_t addr, size_t size, int mark)
     while(cur!=end) {
         uint32_t prot = 0, oprot;
         uintptr_t bend = 0;
-        if (!rb_get_end(memprot, cur, &prot, &bend)) {
+        if (!memprot_get_end(cur, &prot, &bend)) {
             if(bend>=end) break;
             else {
                 cur = bend;
@@ -2566,7 +2585,7 @@ void neverprotectDB(uintptr_t addr, size_t size, int mark)
             prot |= PROT_NEVERCLEAN;
         }
         if (prot != oprot)
-            rb_set(memprot, cur, bend, prot);
+            memprot_set(cur, bend, prot);
         cur = bend;
     }
     UNLOCK_PROT();
@@ -2581,7 +2600,7 @@ int isprotectedDB(uintptr_t addr, size_t size)
     while (addr < end) {
         uint32_t prot;
         uintptr_t bend;
-        if (!rb_get_end(memprot, addr, &prot, &bend) || !(prot&PROT_DYN)) {
+        if (!memprot_get_end(addr, &prot, &bend) || !(prot&PROT_DYN)) {
             dynarec_log_prefix(0, LOG_DEBUG, "0\n");
             UNLOCK_PROT_READ();
             return 0;
@@ -2722,7 +2741,7 @@ void updateDBHostProtectionForGuestRange(uintptr_t addr, size_t size)
     while (cur < end) {
         uint32_t prot = 0;
         uintptr_t bend = 0;
-        rb_get_end(memprot, cur, &prot, &bend);
+        memprot_get_end(cur, &prot, &bend);
         if (bend > end)
             bend = end;
         if (applyDBHostPageProtection_locked(cur, bend, prot, 0, 0, 0))
@@ -2748,7 +2767,7 @@ void updateProtection(uintptr_t addr, size_t size, uint32_t prot)
     while (cur < end) {
         uintptr_t bend;
         uint32_t oprot;
-        rb_get_end(memprot, cur, &oprot, &bend);
+        memprot_get_end(cur, &oprot, &bend);
         if(bend>end) bend = end;
         uint32_t dyn=(oprot&PROT_DYN);
         if (dyn & PROT_NOPROT) {
@@ -2798,7 +2817,7 @@ void updateProtection(uintptr_t addr, size_t size, uint32_t prot)
         }
         uint32_t new_prot = prot?(prot|dyn):(prot|never);
         if (new_prot != oprot)
-            rb_set(memprot, cur, bend, new_prot);
+            memprot_set(cur, bend, new_prot);
         cur = bend;
     }
     UNLOCK_PROT();
@@ -2813,7 +2832,7 @@ static void setProtection_generic(uintptr_t addr, size_t size, uint32_t prot, me
     if(!prot) {
         LOCK_PROT();
         rb_set(mapallmem, addr, addr+size, flag);
-        rb_unset(memprot, addr, addr+size);
+        memprot_unset(addr, addr+size);
         UNLOCK_PROT();
     }
     else{//SetProtection
@@ -2822,7 +2841,7 @@ static void setProtection_generic(uintptr_t addr, size_t size, uint32_t prot, me
         uintptr_t cur = ALIGN_DOWN(addr);
         uintptr_t end = ALIGN(cur+size);
         rb_set(mapallmem, cur, end, flag);
-        rb_set(memprot, cur, end, prot);
+        memprot_set(cur, end, prot);
         --setting_prot;
         UNLOCK_PROT();
     }
@@ -2837,7 +2856,7 @@ void setProtection(uintptr_t addr, size_t size, uint32_t prot)
     uintptr_t cur = ALIGN_DOWN(addr);
     uintptr_t end = ALIGN(cur+size);
     rb_set(mapallmem, cur, end, MEM_ALLOCATED);
-    rb_set(memprot, cur, end, prot);
+    memprot_set(cur, end, prot);
     --setting_prot;
     UNLOCK_PROT();
 }
@@ -2876,7 +2895,7 @@ void setProtection_elf(uintptr_t addr, size_t size, uint32_t prot)
     else {
         LOCK_PROT();
         rb_set(mapallmem, addr, addr+size, MEM_ELF);
-        rb_unset(memprot, addr, addr+size);
+        memprot_unset(addr, addr+size);
         UNLOCK_PROT();
     }
 }
@@ -2886,7 +2905,7 @@ void refreshProtection(uintptr_t addr)
     LOCK_PROT();
     uint32_t prot;
     uintptr_t bend;
-    if (rb_get_end(memprot, addr, &prot, &bend)) {
+    if (memprot_get_end(addr, &prot, &bend)) {
         int ret = mprotect((void*)ALIGN_DOWN(addr), box64_pagesize, prot&~PROT_CUSTOM);
         #ifdef DYNAREC
         if (box64_pagesize > X86_PAGE_SIZE && (prot & PROT_WRITE))
@@ -2991,7 +3010,7 @@ void freeProtection(uintptr_t addr, size_t size)
     dynarec_log(LOG_DEBUG, "freeProtection %p:%p\n", (void*)addr, (void*)(addr+size-1));
     LOCK_PROT();
     rb_unset(mapallmem, addr, addr+size);
-    rb_unset(memprot, addr, addr+size);
+    memprot_unset(addr, addr+size);
     if (memprot_guest_dyn)
         rb_unset(memprot_guest_dyn, addr, addr + size);
     UNLOCK_PROT();
@@ -3047,7 +3066,7 @@ int isGuestRangeFakelyProtected(uintptr_t addr, size_t size, uint32_t prot)
 uint32_t getProtection(uintptr_t addr)
 {
     LOCK_PROT_READ();
-    uint32_t ret = rb_get(memprot, addr);
+    uint32_t ret = memprot_get(addr);
     UNLOCK_PROT_READ();
     return ret;
 }
@@ -3055,7 +3074,7 @@ uint32_t getProtection(uintptr_t addr)
 uint32_t getProtection_fast(uintptr_t addr)
 {
     LOCK_PROT_FAST();
-    uint32_t ret = rb_get(memprot, addr);
+    uint32_t ret = memprot_get(addr);
     UNLOCK_PROT_FAST();
     return ret;
 }
@@ -3471,7 +3490,11 @@ void init_custommem_helper(box64context_t* ctx)
     if(n_blocks)
         for(int i=0; i<n_blocks; ++i)
             rb_set(blockstree, (uintptr_t)p_blocks[i].block, (uintptr_t)p_blocks[i].block+p_blocks[i].size, i);
+#ifdef BOX64_WITH_RUST_CORE
+    memprot_rust = box64_rust_prot_map_new();
+#else
     memprot = rbtree_init("memprot");
+#endif
     memprot_guest = rbtree_init("memprot_guest");
     memprot_guest_dyn = rbtree_init("memprot_guest_dyn");
 #ifdef DYNAREC
@@ -3582,8 +3605,13 @@ void fini_custommem_helper(box64context_t *ctx)
     rbtree_delete(rbt_dynmem);
     rbt_dynmem = NULL;
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_prot_map_free(memprot_rust);
+    memprot_rust = NULL;
+#else
     rbtree_delete(memprot);
     memprot = NULL;
+#endif
     rbtree_delete(memprot_guest);
     memprot_guest = NULL;
     rbtree_delete(memprot_guest_dyn);
