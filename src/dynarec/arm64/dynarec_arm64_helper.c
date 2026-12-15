@@ -22,6 +22,9 @@
 #include "arm64_printer.h"
 #include "dynarec_arm64_private.h"
 #include "dynarec_arm64_functions.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "../dynarec_helper.h"
 
 /* setup r2 to address pointed by ED, also fixaddress is an optionnal delta in the range [-absmax, +absmax], with delta&mask==0 to be added to ed for LDR/STR */
@@ -2684,6 +2687,18 @@ void emit_pf(dynarec_arm_t* dyn, int ninst, int s1, int s4)
 
 void arm64_move32(dynarec_arm_t* dyn, int ninst, int reg, uint32_t val)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.1 (Rust): secuencia MOVZ/MOVK/ORR calculada en Rust; EMIT
+    // conserva su semántica por pasada (cuenta en pass0/2, escribe en pass3).
+    {
+        uint32_t words[2];
+        uint32_t n = 0;
+        if(box64_rust_arm64_move32_seq(val, reg, words, &n)==0) {
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+            return;
+        }
+    }
+#endif
     // simple cases with only 1 operations
     for(int i=0; i<2; ++i)
         if((val&(0xFFFF<<(i*16)))==val) {
@@ -2707,6 +2722,17 @@ void arm64_move32(dynarec_arm_t* dyn, int ninst, int reg, uint32_t val)
 }
 void arm64_move64(dynarec_arm_t* dyn, int ninst, int reg, uint64_t val)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.1 (Rust): ver arm64_move32.
+    {
+        uint32_t words[4];
+        uint32_t n = 0;
+        if(box64_rust_arm64_move64_seq(val, reg, words, &n)==0) {
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+            return;
+        }
+    }
+#endif
     // simple cases with only 1 operations
     for(int i=0; i<4; ++i)
         if((val&(0xFFFFLL<<(i*16)))==val) {

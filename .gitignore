@@ -100,3 +100,4 @@ rust_core/target/
 results/
 build-plain/
 build-rust/
+build-aarch64/

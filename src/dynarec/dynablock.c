@@ -118,7 +118,7 @@ dynablock_t* InvalidDynablock(dynablock_t* db, int need_lock)
         }
         #endif
         if(db_size && my_context && !BOX64ENV(dynarec_dirty)) {
-            uint32_t n = dec(my_context->db_sizes, db_size);
+            uint32_t n = db_sizes_dec(my_context->db_sizes, db_size);
             if(!n && (db_size >= my_context->max_db_size)) {
                 my_context->max_db_size = db_sizes_rightmost(my_context->db_sizes);
                 dynarec_log(LOG_INFO, "BOX64 Dynarec: lower max_db=%d\n", my_context->max_db_size);
@@ -246,7 +246,7 @@ void FreeInvalidDynablock(dynablock_t* db, int need_lock)
             mutex_lock(&my_context->mutex_dyndump);
         // need_lock is also used to check if db_size needs to be decremented...
         if(need_lock && db_size && my_context && BOX64ENV(dynarec_dirty)) {
-            uint32_t n = dec(my_context->db_sizes, db_size);
+            uint32_t n = db_sizes_dec(my_context->db_sizes, db_size);
             if(!n && (db_size >= my_context->max_db_size)) {
                 my_context->max_db_size = db_sizes_rightmost(my_context->db_sizes);
                 dynarec_log(LOG_INFO, "BOX64 Dynarec: lower max_db=%d\n", my_context->max_db_size);
@@ -275,7 +275,7 @@ void FreeDynablock(dynablock_t* db, int need_lock, int need_remove)
         db->done = 0;
         uintptr_t db_size = db->x64_size;
         if(db_size && my_context) {
-            uint32_t n = dec(my_context->db_sizes, db_size);
+            uint32_t n = db_sizes_dec(my_context->db_sizes, db_size);
             if(!n && (db_size >= my_context->max_db_size)) {
                 my_context->max_db_size = db_sizes_rightmost(my_context->db_sizes);
                 dynarec_log(LOG_INFO, "BOX64 Dynarec: lower max_db=%d\n", my_context->max_db_size);
@@ -507,7 +507,7 @@ static dynablock_t* internalDBGetBlock_impl(x64emu_t* emu, uintptr_t addr, int c
                     dynarec_log(LOG_INFO, "BOX64 Dynarec: higher max_db=%d\n", my_context->max_db_size);
                 }
                 block->done = 1;    // don't validate the block if the size is null, but keep the block
-                inc(my_context->db_sizes, block->x64_size);
+                db_sizes_inc(my_context->db_sizes, block->x64_size);
             }
         }
     }

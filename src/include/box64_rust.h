@@ -1346,6 +1346,23 @@ int box64_rust_arm64_encode_movwide(int sf,
                                     uint32_t *out);
 
 /**
+ * Secuencia MOV64x lista para EMIT: escribe hasta 4 palabras y su
+ * cuenta. 0 ok, -1 error (reg > 31 o salidas nulas).
+ *
+ * # Safety (C side)
+ * `out_words` debe tener capacidad para 4 u32; `out_n` válido o nulo.
+ */
+int box64_rust_arm64_move64_seq(uint64_t val, uint8_t rd, uint32_t *out_words, uint32_t *out_n);
+
+/**
+ * Secuencia MOV32w lista para EMIT (hasta 2 palabras): 0 ok, -1 error.
+ *
+ * # Safety (C side)
+ * `out_words` debe tener capacidad para 2 u32; `out_n` válido o nulo.
+ */
+int box64_rust_arm64_move32_seq(uint32_t val, uint8_t rd, uint32_t *out_words, uint32_t *out_n);
+
+/**
  * Crea un rastreador de bridges vacío.
  *
  * # Safety (C side)

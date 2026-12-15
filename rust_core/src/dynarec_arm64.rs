@@ -393,6 +393,154 @@ pub fn logic_reg(sf: bool, opc: u8, shift_type: u8, neg: bool, rm: u8, imm6: u8,
 }
 
 // ---------------------------------------------------------------------------
+// Inmediatos lógicos (bitmask) y secuencias MOVZ/MOVK de 32/64 bits
+// ---------------------------------------------------------------------------
+
+/// Puerto de `convert_bitmask` (arm64_immenc.c): devuelve el packed
+/// `N:immr:imms` (0x2000 | N<<12 | imms<<6 | immr) o 0 si no es codificable.
+pub fn convert_bitmask(bitmask: u64) -> i32 {
+    if bitmask == 0 || bitmask == u64::MAX {
+        return 0;
+    }
+    let mut size: u64 = 6;
+    let mut mask: u64;
+    let mut pat: u64;
+    while size > 1 {
+        mask = (1u64 << (1u64 << (size - 1))) - 1;
+        pat = bitmask & mask;
+        if pat != ((bitmask >> (1u64 << (size - 1))) & mask) {
+            break;
+        }
+        size -= 1;
+    }
+    mask = if size >= 6 { u64::MAX } else { (1u64 << (1u64 << size)) - 1 };
+    pat = bitmask & mask;
+    for i in 1..(7 - size) {
+        let boff = i * (1u64 << size);
+        if ((bitmask >> boff) & mask) != pat {
+            return 0;
+        }
+    }
+    let mut immr: i32 = 0;
+    let last_bit: u64 = 1u64 << ((1u64 << size) - 1);
+    if pat & 1 != 0 {
+        while pat & last_bit != 0 {
+            pat = ((pat.wrapping_sub(last_bit)) << 1) | 1;
+            immr += 1;
+        }
+    } else {
+        immr = (1u64 << size) as i32;
+        while pat & 1 == 0 {
+            pat >>= 1;
+            immr -= 1;
+        }
+    }
+    if pat & (pat.wrapping_add(1)) != 0 {
+        return 0;
+    }
+    let mut to = 1u32;
+    while pat & (1u64 << to) != 0 {
+        to += 1;
+    }
+    (0x2000 + (((size == 6) as i32) << 12) + ((((0x1E << size) & 0x3F) + (to as i32 - 1)) << 6) + immr) as i32
+}
+
+/// ORR (registro destino, xZR, inmediato lógico ya codificado por
+/// `convert_bitmask`): `mask` = packed N:immr:imms.
+pub fn orr_mask_imm(sf: bool, mask: i32, rd: u8) -> Res<u32> {
+    let n = ((mask >> 12) & 1) as u32;
+    let immr = (mask & 0x3f) as u32;
+    let imms = ((mask >> 6) & 0x3f) as u32;
+    Ok(((sf as u32) << 31)
+        | (0b01 << 29)
+        | (0b100100 << 23)
+        | n << 22
+        | immr << 16
+        | imms << 10
+        | 31 << 5
+        | reg(rd)?)
+}
+
+/// Secuencia de carga de constante 32 bits (espejo de `arm64_move32`):
+/// devuelve (palabras, n).
+pub fn move32_sequence(val: u32, rd: u8) -> Res<([u32; 2], usize)> {
+    for i in 0..2u32 {
+        if val & (0xffffu32 << (i * 16)) == val {
+            return Ok(([movz(false, i as u8, (val >> (i * 16)) as u16, rd)?, 0], 1));
+        }
+    }
+    for i in 0..2u32 {
+        let nv = !val;
+        if nv & (0xffffu32 << (i * 16)) == nv {
+            return Ok(([movn(false, i as u8, (nv >> (i * 16)) as u16, rd)?, 0], 1));
+        }
+    }
+    let mask = convert_bitmask(((val as u64) << 32) | val as u64);
+    if mask != 0 {
+        return Ok(([orr_mask_imm(false, mask, rd)?, 0], 1));
+    }
+    Ok((
+        [
+            movz(false, 0, (val & 0xffff) as u16, rd)?,
+            movk(false, 1, (val >> 16) as u16, rd)?,
+        ],
+        2,
+    ))
+}
+
+/// Secuencia de carga de constante 64 bits (espejo de `arm64_move64`).
+pub fn move64_sequence(val: u64, rd: u8) -> Res<([u32; 4], usize)> {
+    for i in 0..4u32 {
+        if val & (0xffffu64 << (i * 16)) == val {
+            return Ok(([movz(true, i as u8, (val >> (i * 16)) as u16, rd)?, 0, 0, 0], 1));
+        }
+    }
+    for i in 0..4u32 {
+        let nv = !val;
+        if nv & (0xffffu64 << (i * 16)) == nv {
+            return Ok(([movn(true, i as u8, (nv >> (i * 16)) as u16, rd)?, 0, 0, 0], 1));
+        }
+    }
+    let mask = convert_bitmask(val);
+    if mask != 0 {
+        return Ok(([orr_mask_imm(true, mask, rd)?, 0, 0, 0], 1));
+    }
+    if (val & 0xffff_ffff) == val {
+        let (w, n) = move32_sequence(val as u32, rd)?;
+        return Ok(([w[0], w[1], 0, 0], n));
+    }
+    let mut words = [0u32; 4];
+    let mut n = 0usize;
+    if val & 0xffff_0000_0000_0000 == 0xffff_0000_0000_0000 {
+        // Negativos: primer chunk no-cero de ~val va con MOVN, resto MOVK.
+        for i in 0..3u32 {
+            let chunk = ((!val) >> (i * 16)) & 0xffff;
+            if chunk != 0 {
+                words[n] = if n == 0 {
+                    movn(true, i as u8, chunk as u16, rd)?
+                } else {
+                    movk(true, i as u8, (val >> (i * 16)) as u16, rd)?
+                };
+                n += 1;
+            }
+        }
+        return Ok((words, n));
+    }
+    for i in 0..4u32 {
+        let chunk = (val >> (i * 16)) & 0xffff;
+        if chunk != 0 {
+            words[n] = if n == 0 {
+                movz(true, i as u8, chunk as u16, rd)?
+            } else {
+                movk(true, i as u8, chunk as u16, rd)?
+            };
+            n += 1;
+        }
+    }
+    Ok((words, n))
+}
+
+// ---------------------------------------------------------------------------
 // Parches de salto (campos imm de palabras ya emitidas)
 // ---------------------------------------------------------------------------
 
@@ -619,6 +767,65 @@ pub unsafe extern "C" fn box64_rust_arm64_encode_movwide(
     }
 }
 
+/// Secuencia MOV64x lista para EMIT: escribe hasta 4 palabras y su
+/// cuenta. 0 ok, -1 error (reg > 31 o salidas nulas).
+///
+/// # Safety (C side)
+/// `out_words` debe tener capacidad para 4 u32; `out_n` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_move64_seq(
+    val: u64,
+    rd: u8,
+    out_words: *mut u32,
+    out_n: *mut u32,
+) -> c_int {
+    if out_words.is_null() {
+        return -1;
+    }
+    match move64_sequence(val, rd) {
+        Ok((words, n)) => {
+            // SAFETY: capacidad garantizada por contrato (4 palabras).
+            unsafe {
+                core::ptr::copy_nonoverlapping(words.as_ptr(), out_words, n);
+                if !out_n.is_null() {
+                    *out_n = n as u32;
+                }
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+/// Secuencia MOV32w lista para EMIT (hasta 2 palabras): 0 ok, -1 error.
+///
+/// # Safety (C side)
+/// `out_words` debe tener capacidad para 2 u32; `out_n` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_move32_seq(
+    val: u32,
+    rd: u8,
+    out_words: *mut u32,
+    out_n: *mut u32,
+) -> c_int {
+    if out_words.is_null() {
+        return -1;
+    }
+    match move32_sequence(val, rd) {
+        Ok((words, n)) => {
+            // SAFETY: capacidad garantizada por contrato (2 palabras).
+            unsafe {
+                core::ptr::copy_nonoverlapping(words.as_ptr(), out_words, n);
+                if !out_n.is_null() {
+                    *out_n = n as u32;
+                }
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -750,6 +957,48 @@ mod tests {
         assert_eq!(t.native_addr_of(0x400010), Some(0x1010));
         assert_eq!(t.native_addr_of(0x400011), None);
         assert_eq!(t.find_exact(0x400020), Some(2));
+    }
+
+    #[test]
+    fn secuencias_move() {
+        // Simple: una sola palabra
+        let (w, n) = move64_sequence(0x1234, 0).unwrap();
+        assert_eq!((n, w[0]), (1, movz(true, 0, 0x1234, 0).unwrap()));
+        let (w, n) = move64_sequence(0, 3).unwrap();
+        assert_eq!((n, w[0]), (1, 0xD280_0003));
+        let (w, n) = move64_sequence(u64::MAX, 0).unwrap();
+        assert_eq!((n, w[0]), (1, movn(true, 0, 0, 0).unwrap()));
+        // 32 bits que no caben en un lane: MOVZ+MOVK (2 palabras)
+        let (w, n) = move32_sequence(0x1234_5678, 1).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(w[0], movz(false, 0, 0x5678, 1).unwrap());
+        assert_eq!(w[1], movk(false, 1, 0x1234, 1).unwrap());
+        // Bitmask encodable: una sola ORR (vectores calculados en Python)
+        let (w, n) = move64_sequence(0x5555_5555_5555_5555, 0).unwrap();
+        assert_eq!((n, w[0]), (1, 0xB200_F3E0));
+        let (w, n) = move32_sequence(0x5555_5555, 0).unwrap();
+        assert_eq!((n, w[0]), (1, 0x3200_F3E0));
+        // Genérico 64 bits: MOVZ + 3 MOVK
+        let (w, n) = move64_sequence(0x0123_4567_89AB_CDEF, 2).unwrap();
+        assert_eq!(n, 4);
+        assert_eq!(w[0], movz(true, 0, 0xCDEF, 2).unwrap());
+        assert_eq!(w[3], movk(true, 3, 0x0123, 2).unwrap());
+        // Negativo con chunks en ~val: MOVN en el primer chunk no-cero
+        let (w, n) = move64_sequence(0xF000_FFFF_FFFF_FFFF, 1).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(w[0], movn(true, 3, 0x0FFF, 1).unwrap());
+        // Registro inválido
+        assert!(move64_sequence(0, 32).is_err());
+    }
+
+    #[test]
+    fn convert_bitmask_vectores() {
+        assert_eq!(convert_bitmask(0), 0);
+        assert_eq!(convert_bitmask(u64::MAX), 0);
+        assert_eq!(convert_bitmask(0x5555_5555_5555_5555), 0x2F00);
+        assert_eq!(convert_bitmask(0x3333_3333_3333_3333), 0x2E40);
+        // No encodable: patrón no repetible
+        assert_eq!(convert_bitmask(0x0123_4567_89AB_CDEF), 0);
     }
 
     #[test]

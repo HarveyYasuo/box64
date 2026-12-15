@@ -127,6 +127,17 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   librería). La jumptable multinivel del DynaRec (shifts 16/12/12/10,
   tablas bajo demanda en `custommem.c`) queda analizada pero sin migrar
   en esta fase (requiere host ARM64 para verificar).
+- [x] **Fase 8.1** — Pipeline cruzado ARM64 + cableado piloto del emisor:
+  toolchains CMake (`cmake/aarch64-linux-gnu-toolchain.cmake` y
+  `cmake/android-aarch64-toolchain.cmake`), build completo
+  `-DARM_DYNAREC=ON -DBOX64_RUST_CORE=ON` con el toolchain oficial ARM
+  13.3 enlazando OK, y `arm64_move32/move64` emitiendo vía
+  `box64_rust_arm64_move{32,64}_seq` + `EMIT(word)` por pasada. Verificado
+  en vivo bajo `qemu-aarch64-static -L <sysroot>`: `--version` (ABI 14),
+  `test18` (AES) y `test38` con salidas idénticas a plain, y el estrés
+  sintético x86_64 completado. Bug cazado por el enlazador cruzado:
+  llamadas `inc/dec` a secas en `dynablock.c` heredadas de un regex de la
+  Fase 5.2 (en x86_64 ese fichero ni se compila).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
