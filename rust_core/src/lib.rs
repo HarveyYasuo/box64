@@ -51,7 +51,7 @@ static GLOBAL: alloc::MmapAllocator = alloc::MmapAllocator::new();
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.
-pub const BOX64_RUST_ABI_VERSION: u32 = 17;
+pub const BOX64_RUST_ABI_VERSION: u32 = 18;
 
 /// Human-readable version string, without a trailing NUL.
 const VERSION: &[u8] = b"box64_rust_core 0.1.0";
@@ -140,7 +140,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_version_is_seventeen() {
+    fn abi_version_is_eighteen() {
         // 1: Fase 1 (version + parse_bool). 2: Fase 2.1 (Box64EnvConfig).
         // 3: Fase 3.1 (Box64ProtMap). 4: Fase 3.2 (RangeMap genérico +
         // Box64AllMemMap). 5: Fase 3.5 (U64Map, DbSizesMap, blocks storage).
@@ -156,7 +156,8 @@ mod tests {
         // 15: Fase 8.2 (planificador ALU-inmediato del emisor ARM64).
         // 16: Fase 8.3 (CMP/TST inmediatos + parches de salto FFI).
         // 17: Fase 8.4 (palabras registro addsub/logic con shift).
-        assert_eq!(box64_rust_core_abi_version(), 17);
+        // 18: Fase 9.2 (filtro ABI glibc-linked en elf.rs).
+        assert_eq!(box64_rust_core_abi_version(), 18);
     }
 
     #[test]

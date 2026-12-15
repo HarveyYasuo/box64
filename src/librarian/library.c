@@ -20,6 +20,9 @@
 #include "khash.h"
 #include "box64context.h"
 #include "fileutils.h"
+#if defined(__ANDROID__) && defined(BOX64_WITH_RUST_CORE)
+#include "box64_rust.h"
+#endif
 #include "librarian.h"
 #include "librarian_private.h"
 #include "pathcoll.h"
@@ -279,11 +282,60 @@ int DummyLib_GetLocal(library_t* lib, const char* name, uintptr_t *offs, uintptr
     return 0;
 }
 
+#if defined(__ANDROID__) && defined(BOX64_WITH_RUST_CORE)
+// Fase 9.2: ¿la librería nativa `name` resuelve (vía LD_LIBRARY_PATH o
+// rutas de sistema de Android) a un `.so` enlazado contra glibc? Esos
+// `.so` crashean al instante al dlopen() dentro del proceso Bionic
+// (choque de ABI), así que se omite el wrapped y se usa el emulado x86.
+static int box64_android_native_is_glibc(const char* name)
+{
+    char buf[1024];
+    if(!name || !*name) return 0;
+    if(strchr(name, '/'))
+        return box64_rust_elf_is_glibc_linked(name)==1;
+    const char* dirs[3];
+    const char* ld = getenv("LD_LIBRARY_PATH");
+    if(ld && *ld) {
+        // Primer directorio de LD_LIBRARY_PATH que contenga el fichero.
+        const char* p = ld;
+        while(*p) {
+            const char* colon = strchr(p, ':');
+            size_t len = colon ? (size_t)(colon - p) : strlen(p);
+            if(len && len + 1 + strlen(name) < sizeof(buf)) {
+                memcpy(buf, p, len);
+                buf[len] = '/';
+                strcpy(buf + len + 1, name);
+                if(FileExist(buf, IS_FILE))
+                    return box64_rust_elf_is_glibc_linked(buf)==1;
+            }
+            if(!colon) break;
+            p = colon + 1;
+        }
+    }
+    dirs[0] = "/system/lib64";
+    dirs[1] = "/vendor/lib64";
+    (void)dirs;
+    for(int i=0; i<2; ++i) {
+        if(snprintf(buf, sizeof(buf), "%s/%s", dirs[i], name) >= (int)sizeof(buf))
+            continue;
+        if(FileExist(buf, IS_FILE))
+            return box64_rust_elf_is_glibc_linked(buf)==1;
+    }
+    return 0;
+}
+#endif
+
 static void initWrappedLib(library_t *lib, box64context_t* context) {
     int nb = (box64_is32bits?sizeof(wrappedlibs32):sizeof(wrappedlibs)) / sizeof(wrappedlib_t);
     for (int i=0; i<nb; ++i) {
         wrappedlib_t* w = box64_is32bits?(&wrappedlibs32[i]):(&wrappedlibs[i]);
         if(strcmp(lib->name, w->name)==0) {
+#if defined(__ANDROID__) && defined(BOX64_WITH_RUST_CORE)
+            if(box64_android_native_is_glibc(lib->name)) {
+                printf_dlsym_dump(LOG_DEBUG, "Skipping native(wrapped) %s: glibc-linked library is incompatible with Bionic\n", lib->name);
+                return;
+            }
+#endif
             int err = w->init(lib, context);
             if (err) {
                 if (err == -1) {

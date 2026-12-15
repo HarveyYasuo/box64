@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 17
+#define BOX64_RUST_ABI_VERSION 18
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -1074,6 +1074,18 @@ const uint8_t *box64_rust_elf_vaddr_slice(struct Box64ElfFile *handle,
  * `handle` válido o nulo; `out_value` válido o nulo.
  */
 int box64_rust_elf_dynamic_value(struct Box64ElfFile *handle, int64_t tag, uint64_t *out_value);
+
+/**
+ * FFI (Fase 9.2): 1 si el `.so` en `path` es un ELF64 AArch64 enlazado
+ * contra glibc (`DT_NEEDED` con `libc.so.6`/`ld-linux-aarch64.so.1`),
+ * 0 en cualquier otro caso (Bionic, ausente, no-ELF, no-AArch64). Lo
+ * usa el cargador de wrapped libs en Android para no `dlopen()` `.so`
+ * glibc dentro del proceso Bionic (crash inmediato por ABI).
+ *
+ * # Safety (C side)
+ * `path` debe ser una C string válida o nula.
+ */
+int box64_rust_elf_is_glibc_linked(const char *path);
 
 /**
  * Valida los índices de símbolo de una tabla RELA/REL del mapeo antes

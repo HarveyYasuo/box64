@@ -1091,6 +1091,144 @@ pub unsafe extern "C" fn box64_rust_elf_dynamic_value(
     }
 }
 
+/// ¿Es `bytes` un ELF64 AArch64 cuyas `DT_NEEDED` enlazan contra glibc
+/// (`libc.so.6` o el propio `ld-linux-aarch64.so.1`)? Parseo manual
+/// mínimo (sin reutilizar `header()`, que exige x86_64): cualquier
+/// desviación ⇒ `false` (no es una librería glibc-linked que debamos
+/// bloquear; `dlopen` decidirá).
+fn elf_is_glibc_linked(bytes: &[u8]) -> bool {
+    const EM_AARCH64: u16 = 183;
+    const DT_NEEDED: i64 = 1;
+    const DT_STRTAB: i64 = 5;
+    fn u16_at(b: &[u8], off: usize) -> Option<u16> {
+        Some(u16::from_le_bytes(b.get(off..off + 2)?.try_into().ok()?))
+    }
+    fn u32_at(b: &[u8], off: usize) -> Option<u32> {
+        Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
+    }
+    fn u64_at(b: &[u8], off: usize) -> Option<u64> {
+        Some(u64::from_le_bytes(b.get(off..off + 8)?.try_into().ok()?))
+    }
+    if bytes.len() < 64 || bytes[0..4] != ELF_MAGIC || bytes[4] != ELFCLASS64 || bytes[5] != ELFDATA2LSB {
+        return false;
+    }
+    if u16_at(bytes, 0x12) != Some(EM_AARCH64) {
+        return false;
+    }
+    let Some(phoff) = u64_at(bytes, 0x20) else { return false };
+    if u16_at(bytes, 0x36) != Some(56) {
+        return false; // e_phentsize != sizeof(Elf64_Phdr)
+    }
+    let phnum = u16_at(bytes, 0x38).unwrap_or(0) as usize;
+    if phnum == 0 || phnum == 0xffff {
+        return false;
+    }
+    // Localiza PT_DYNAMIC.
+    let (mut dyn_off, mut dyn_size) = (0usize, 0usize);
+    for i in 0..phnum {
+        let base = match phoff.checked_add((i as u64) * 56).and_then(|o| usize::try_from(o).ok()) {
+            Some(b) => b,
+            None => return false,
+        };
+        if u32_at(bytes, base) == Some(2 /* PT_DYNAMIC */) {
+            dyn_off = match u64_at(bytes, base + 8).and_then(|o| usize::try_from(o).ok()) {
+                Some(o) => o,
+                None => return false,
+            };
+            dyn_size = match u64_at(bytes, base + 32).and_then(|o| usize::try_from(o).ok()) {
+                Some(s) => s,
+                None => return false,
+            };
+            break;
+        }
+    }
+    if dyn_size == 0 || dyn_off.checked_add(dyn_size).map_or(true, |end| end > bytes.len()) {
+        return false;
+    }
+    // Primera pasada: DT_STRTAB (vaddr) + offsets DT_NEEDED (acotados).
+    let mut strtab_vaddr: Option<u64> = None;
+    let mut needed_offs = [0u64; 64];
+    let mut n_needed = 0usize;
+    let mut off = dyn_off;
+    let dyn_end = dyn_off + dyn_size;
+    while off + 16 <= dyn_end {
+        let tag = i64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
+        let val = u64::from_le_bytes(bytes[off + 8..off + 16].try_into().unwrap());
+        if tag == 0 {
+            break;
+        }
+        if tag == DT_STRTAB {
+            strtab_vaddr = Some(val);
+        } else if tag == DT_NEEDED && n_needed < needed_offs.len() {
+            needed_offs[n_needed] = val;
+            n_needed += 1;
+        }
+        off += 16;
+    }
+    let Some(strtab_vaddr) = strtab_vaddr else { return false };
+    // Resuelve la vaddr de la strtab contra los PT_LOAD.
+    let mut strtab: &[u8] = &[];
+    for i in 0..phnum {
+        let base = match phoff.checked_add((i as u64) * 56).and_then(|o| usize::try_from(o).ok()) {
+            Some(b) => b,
+            None => break,
+        };
+        if u32_at(bytes, base) != Some(PT_LOAD) {
+            continue;
+        }
+        let (p_off, p_vaddr, p_filesz) = (
+            u64_at(bytes, base + 8).unwrap_or(0),
+            u64_at(bytes, base + 16).unwrap_or(0),
+            u64_at(bytes, base + 32).unwrap_or(0),
+        );
+        if let Some(delta) = strtab_vaddr.checked_sub(p_vaddr) {
+            if delta < p_filesz {
+                let start = (p_off + delta) as usize;
+                let end = ((p_off + p_filesz) as usize).min(bytes.len());
+                if start <= end {
+                    strtab = &bytes[start..end];
+                }
+                break;
+            }
+        }
+    }
+    if strtab.is_empty() {
+        return false;
+    }
+    for &noff in &needed_offs[..n_needed] {
+        let Ok(noff) = usize::try_from(noff) else { continue };
+        let Some(rest) = strtab.get(noff..) else { continue };
+        let end = rest.iter().position(|&c| c == 0).unwrap_or(rest.len());
+        let name = &rest[..end];
+        if name == b"libc.so.6" || name == b"ld-linux-aarch64.so.1" {
+            return true;
+        }
+    }
+    false
+}
+
+/// FFI (Fase 9.2): 1 si el `.so` en `path` es un ELF64 AArch64 enlazado
+/// contra glibc (`DT_NEEDED` con `libc.so.6`/`ld-linux-aarch64.so.1`),
+/// 0 en cualquier otro caso (Bionic, ausente, no-ELF, no-AArch64). Lo
+/// usa el cargador de wrapped libs en Android para no `dlopen()` `.so`
+/// glibc dentro del proceso Bionic (crash inmediato por ABI).
+///
+/// # Safety (C side)
+/// `path` debe ser una C string válida o nula.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_is_glibc_linked(path: *const core::ffi::c_char) -> c_int {
+    match Box64ElfFile::open_path(path) {
+        Some(f) => {
+            if elf_is_glibc_linked(f.bytes()) {
+                1
+            } else {
+                0
+            }
+        }
+        None => 0,
+    }
+}
+
 /// Valida los índices de símbolo de una tabla RELA/REL del mapeo antes
 /// de que C la aplique. 0 = ok; `ELF_ERR_BOUNDS` con `*out_bad` =
 /// índice de la primera entrada mala.
@@ -1190,6 +1328,84 @@ mod tests {
         sh(&mut b, 2, 7, 3, 0, 480, 17);
         b[480..497].copy_from_slice(b"\0.text\0.shstrtab\0");
         b
+    }
+
+    /// ELF64 AArch64 sintético con PT_DYNAMIC: `needed` son los
+    /// DT_NEEDED de la strtab. vaddr == offset (un solo PT_LOAD @0).
+    fn mini_elf_aarch64(needed: &[&str]) -> Vec<u8> {
+        let mut strtab: Vec<u8> = vec![0];
+        let mut offs: Vec<u64> = Vec::new();
+        for n in needed {
+            offs.push(strtab.len() as u64);
+            strtab.extend_from_slice(n.as_bytes());
+            strtab.push(0);
+        }
+        let ph_off = 64usize;
+        let dyn_off = ph_off + 2 * PHDR_SIZE;
+        let dyn_len = (offs.len() + 2) * 16;
+        let str_off = dyn_off + dyn_len;
+        let total = str_off + strtab.len();
+        let mut b = vec![0u8; total];
+        b[0..4].copy_from_slice(&ELF_MAGIC);
+        b[4] = ELFCLASS64;
+        b[5] = ELFDATA2LSB;
+        b[6] = 1;
+        b[7] = ELFOSABI_LINUX;
+        w16(&mut b, 0x10, ET_DYN);
+        w16(&mut b, 0x12, 183); // EM_AARCH64
+        w32(&mut b, 0x14, EV_CURRENT);
+        w64(&mut b, 0x20, ph_off as u64);
+        w16(&mut b, 0x34, 64);
+        w16(&mut b, 0x36, PHDR_SIZE as u16);
+        w16(&mut b, 0x38, 2); // e_phnum
+        // PT_LOAD: todo el fichero, vaddr 0.
+        let o = ph_off;
+        w32(&mut b, o, PT_LOAD);
+        w32(&mut b, o + 4, 5);
+        w64(&mut b, o + 8, 0);
+        w64(&mut b, o + 0x10, 0);
+        w64(&mut b, o + 0x20, total as u64);
+        w64(&mut b, o + 0x28, total as u64);
+        // PT_DYNAMIC.
+        let o = ph_off + PHDR_SIZE;
+        w32(&mut b, o, 2);
+        w64(&mut b, o + 8, dyn_off as u64);
+        w64(&mut b, o + 0x10, dyn_off as u64);
+        w64(&mut b, o + 0x20, dyn_len as u64);
+        w64(&mut b, o + 0x28, dyn_len as u64);
+        // Entradas dinámicas: DT_NEEDED..., DT_STRTAB, DT_NULL.
+        let mut d = dyn_off;
+        for noff in &offs {
+            w64(&mut b, d, 1); // DT_NEEDED
+            w64(&mut b, d + 8, *noff);
+            d += 16;
+        }
+        w64(&mut b, d, 5); // DT_STRTAB
+        w64(&mut b, d + 8, str_off as u64);
+        d += 16;
+        w64(&mut b, d, 0); // DT_NULL
+        b[str_off..str_off + strtab.len()].copy_from_slice(&strtab);
+        b
+    }
+
+    #[test]
+    fn elf_es_glibc_linked() {
+        // glibc: libc.so.6 / ld-linux-aarch64.so.1 => 1
+        assert!(elf_is_glibc_linked(&mini_elf_aarch64(&["libc.so.6", "libm.so.6"])));
+        assert!(elf_is_glibc_linked(&mini_elf_aarch64(&["ld-linux-aarch64.so.1"])));
+        assert!(elf_is_glibc_linked(&mini_elf_aarch64(&["libX11.so.6", "libc.so.6"])));
+        // Bionic / sistema Android: libc.so sin .6 => 0
+        assert!(!elf_is_glibc_linked(&mini_elf_aarch64(&["libc.so", "libm.so", "libdl.so"])));
+        assert!(!elf_is_glibc_linked(&mini_elf_aarch64(&["libvulkan.so", "libEGL.so"])));
+        assert!(!elf_is_glibc_linked(&mini_elf_aarch64(&[])));
+        // Basura / truncado / máquina equivocada => 0
+        assert!(!elf_is_glibc_linked(b"not an elf at all, nope nope nope nope nope nope"));
+        let mut x86 = mini_elf_aarch64(&["libc.so.6"]);
+        w16(&mut x86, 0x12, EM_X86_64);
+        assert!(!elf_is_glibc_linked(&x86));
+        let mut trunc = mini_elf_aarch64(&["libc.so.6"]);
+        trunc.truncate(120);
+        assert!(!elf_is_glibc_linked(&trunc));
     }
 
     #[test]
