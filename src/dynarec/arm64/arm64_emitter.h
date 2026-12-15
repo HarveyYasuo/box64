@@ -8,6 +8,10 @@
 
 #include "arm64_mapping.h"
 
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
+
 int convert_bitmask(uint64_t bitmask);
 #define convert_bitmask_w(A)    convert_bitmask(((uint64_t)(A) << 32) + (uint32_t)(A))
 #define convert_bitmask_x(A)    convert_bitmask((uint64_t)A)
@@ -424,6 +428,21 @@ int convert_bitmask(uint64_t bitmask);
 #define RET(Rn)                           EMIT(BR_gen(0, 0b10, 0, 0, Rn, 0))
 
 #define CB_gen(sf, op, imm19, Rt)       ((sf)<<31 | 0b011010<<25 | (op)<<24 | (imm19)<<5 | (Rt))
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 8.3 (Rust): el campo imm19/imm26 se valida y parchea en Rust
+// (patch_cbz); fuera de rango se emite UDF (0x00000000) en vez de
+// truncar bits en silencio como hacía el macro C con &0x7FFFF.
+#define CBNZx_EMIT(Rt, sf, imm)         do { uint32_t _bw = CB_gen(sf, 1, 0, (Rt)); if(box64_rust_arm64_patch_cbz(&_bw, (int64_t)(imm))==0) EMIT(_bw); else EMIT(0x00000000); } while(0)
+#define CBNZx(Rt, imm19)                CBNZx_EMIT(Rt, 1, imm19)
+#define CBNZw(Rt, imm19)                CBNZx_EMIT(Rt, 0, imm19)
+#define CBNZxw(Rt, imm19)               CBNZx_EMIT(Rt, rex.w, imm19)
+#define CBNZy(Rt, imm19)                CBNZx_EMIT(Rt, (rex.is32bits || rex.is67)?0:1, imm19)
+#define CBZx_EMIT(Rt, sf, imm)          do { uint32_t _bw = CB_gen(sf, 0, 0, (Rt)); if(box64_rust_arm64_patch_cbz(&_bw, (int64_t)(imm))==0) EMIT(_bw); else EMIT(0x00000000); } while(0)
+#define CBZx(Rt, imm19)                 CBZx_EMIT(Rt, 1, imm19)
+#define CBZw(Rt, imm19)                 CBZx_EMIT(Rt, 0, imm19)
+#define CBZxw(Rt, imm19)                CBZx_EMIT(Rt, rex.w, imm19)
+#define CBZy(Rt, imm19)                 CBZx_EMIT(Rt, (rex.is32bits || rex.is67)?0:1, imm19)
+#else
 #define CBNZx(Rt, imm19)                EMIT(CB_gen(1, 1, ((imm19)>>2)&0x7FFFF, Rt))
 #define CBNZw(Rt, imm19)                EMIT(CB_gen(0, 1, ((imm19)>>2)&0x7FFFF, Rt))
 #define CBNZxw(Rt, imm19)               EMIT(CB_gen(rex.w, 1, ((imm19)>>2)&0x7FFFF, Rt))
@@ -432,19 +451,27 @@ int convert_bitmask(uint64_t bitmask);
 #define CBZw(Rt, imm19)                 EMIT(CB_gen(0, 0, ((imm19)>>2)&0x7FFFF, Rt))
 #define CBZxw(Rt, imm19)                EMIT(CB_gen(rex.w, 0, ((imm19)>>2)&0x7FFFF, Rt))
 #define CBZy(Rt, imm19)                 EMIT(CB_gen((rex.is32bits || rex.is67)?0:1, 0, ((imm19)>>2)&0x7FFFF, Rt))
+#endif
 
 #define TB_gen(b5, op, b40, imm14, Rt)  ((b5)<<31 | 0b011011<<25 | (op)<<24  | (b40)<<19 | (imm14)<<5 | (Rt))
 #define TBZ(Rt, bit, imm16)             EMIT(TB_gen(((bit)>>5)&1, 0, (bit)&0x1f, ((imm16)>>2)&0x3FFF, Rt))
 #define TBNZ(Rt, bit, imm16)            EMIT(TB_gen(((bit)>>5)&1, 1, (bit)&0x1f, ((imm16)>>2)&0x3FFF, Rt))
 
 #define Bcond_gen(imm19, cond)          (0b0101010<<25 | (imm19)<<5 | (cond))
-#define Bcond(cond, imm19)              EMIT(Bcond_gen(((imm19)>>2)&0x7FFFF, cond))
-
 #define B_gen(imm26)                    (0b000101<<26 | (imm26))
-#define B(imm26)                        EMIT(B_gen(((imm26)>>2)&0x3ffffff))
-
 #define BL_gen(imm26)                   (0b100101<<26 | (imm26))
+
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 8.3 (Rust): ver CBZx arriba (patch_bcond / patch_b con UDF si
+// el desplazamiento está fuera de rango, en vez de truncar).
+#define Bcond(cond, imm19)              do { uint32_t _bw = Bcond_gen(0, (cond)); if(box64_rust_arm64_patch_bcond(&_bw, (int64_t)(imm19))==0) EMIT(_bw); else EMIT(0x00000000); } while(0)
+#define B(imm26)                        do { uint32_t _bw = B_gen(0); if(box64_rust_arm64_patch_b(&_bw, (int64_t)(imm26))==0) EMIT(_bw); else EMIT(0x00000000); } while(0)
+#define BL(imm26)                       do { uint32_t _bw = BL_gen(0); if(box64_rust_arm64_patch_b(&_bw, (int64_t)(imm26))==0) EMIT(_bw); else EMIT(0x00000000); } while(0)
+#else
+#define Bcond(cond, imm19)              EMIT(Bcond_gen(((imm19)>>2)&0x7FFFF, cond))
+#define B(imm26)                        EMIT(B_gen(((imm26)>>2)&0x3ffffff))
 #define BL(imm26)                       EMIT(BL_gen(((imm26)>>2)&0x3ffffff))
+#endif
 
 #define NOP                             EMIT(0b11010101000000110010000000011111)
 #define WFE                             EMIT(0b11010101000000110010000001011111)

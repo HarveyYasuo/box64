@@ -101,3 +101,6 @@ results/
 build-plain/
 build-rust/
 build-aarch64/
+build-aarch64-plain/
+qemu_*.core
+core

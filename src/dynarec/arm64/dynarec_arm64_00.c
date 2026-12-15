@@ -757,8 +757,7 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
             SETFLAGS(X_ALL, SF_SET_PENDING);
             i64 = F32S;
             if(i64) {
-                MOV64xw(x2, i64);
-                emit_cmp32(dyn, ninst, rex, xRAX, x2, x3, x4, x5);
+                emit_cmp32c(dyn, ninst, rex, xRAX, i64, x2, x3, x4, x5);
             } else
                 emit_cmp32_0(dyn, ninst, rex, xRAX, x3, x4);
             break;
@@ -1413,8 +1412,7 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                     GETED((opcode==0x81)?4:1);
                     if(opcode==0x81) i64 = F32S; else i64 = F8S;
                     if(i64) {
-                        MOV64xw(x2, i64);
-                        emit_cmp32(dyn, ninst, rex, ed, x2, x3, x4, x5);
+                        emit_cmp32c(dyn, ninst, rex, ed, i64, x2, x3, x4, x5);
                     } else
                         emit_cmp32_0(dyn, ninst, rex, ed, x3, x4);
                     break;

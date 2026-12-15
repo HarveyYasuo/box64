@@ -708,6 +708,133 @@ pub unsafe extern "C" fn box64_rust_arm64_alu_imm_seq(
 }
 
 // ---------------------------------------------------------------------------
+// Fase 8.3: planificadores CMP (SUBS) y TST (ANDS) con inmediato
+// ---------------------------------------------------------------------------
+
+/// Planifica `CMP rn, imm` registrando el resultado en `dst` (el DynaRec
+/// de Box64 usa un scratch como res para PF/AF; `dst=31` da el CMP
+/// clásico con XZR/WZR). imm12 directo si cabe; si no, materializa en
+/// `scratch` y SUBS por registro. Misma función en todas las pasadas.
+pub fn cmp_imm_seq(is64: bool, dst: u8, rn: u8, scratch: u8, imm: i64) -> Res<([u32; 6], usize)> {
+    if (0..=0xfff).contains(&imm) {
+        return Ok(([addsub_imm(is64, true, true, false, imm as u16, rn, dst)?, 0, 0, 0, 0, 0], 1));
+    }
+    let mut words = [0u32; 6];
+    let (seq, n) = if is64 {
+        move64_sequence(imm as u64, scratch)?
+    } else {
+        let (w, n) = move32_sequence(imm as u32, scratch)?;
+        ([w[0], w[1], 0, 0], n)
+    };
+    for (i, &w) in seq.iter().take(n).enumerate() {
+        words[i] = w;
+    }
+    words[n] = addsub_reg(is64, true, true, 0, scratch, 0, rn, dst)?;
+    Ok((words, n + 1))
+}
+
+/// Planifica `TST rn, imm` con resultado en `dst` (Box64 usa un scratch
+/// como res para PF; `dst=31` da el TST clásico con XZR/WZR). Una
+/// instrucción ANDS inmediata si el valor es bitmask válido; si no,
+/// materializa en `scratch` y ANDS por registro.
+pub fn tst_imm_seq(is64: bool, dst: u8, rn: u8, scratch: u8, imm: i64) -> Res<([u32; 6], usize)> {
+    let maskval: u64 = if is64 {
+        imm as u64
+    } else {
+        ((imm as u32 as u64) << 32) | imm as u32 as u64
+    };
+    let mask = convert_bitmask(maskval);
+    if mask != 0 {
+        let n = ((mask >> 12) & 1) as u32;
+        let immr = (mask & 0x3f) as u32;
+        let imms = ((mask >> 6) & 0x3f) as u32;
+        let w = (is64 as u32) << 31
+            | 0b11 << 29
+            | 0b100100 << 23
+            | n << 22
+            | immr << 16
+            | imms << 10
+            | reg(rn)? << 5
+            | reg(dst)?;
+        return Ok(([w, 0, 0, 0, 0, 0], 1));
+    }
+    let mut words = [0u32; 6];
+    let (seq, n) = if is64 {
+        move64_sequence(imm as u64, scratch)?
+    } else {
+        let (w, n) = move32_sequence(imm as u32, scratch)?;
+        ([w[0], w[1], 0, 0], n)
+    };
+    for (i, &w) in seq.iter().take(n).enumerate() {
+        words[i] = w;
+    }
+    words[n] = logic_reg(is64, 0b11, 0, false, scratch, 0, rn, dst)?;
+    Ok((words, n + 1))
+}
+
+/// FFI CMP-inmediato: 0 ok (palabras+cuenta), -1 error (salidas intactas).
+///
+/// # Safety (C side)
+/// `out_words` con capacidad para 6 u32; `out_n` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_cmp_imm_seq(
+    is64: c_int,
+    dst: u8,
+    rn: u8,
+    scratch: u8,
+    imm: i64,
+    out_words: *mut u32,
+    out_n: *mut u32,
+) -> c_int {
+    if out_words.is_null() {
+        return -1;
+    }
+    match cmp_imm_seq(is64 != 0, dst, rn, scratch, imm) {
+        Ok((words, n)) => {
+            unsafe {
+                core::ptr::copy_nonoverlapping(words.as_ptr(), out_words, n);
+                if !out_n.is_null() {
+                    *out_n = n as u32;
+                }
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+/// FFI TST-inmediato: 0 ok (palabras+cuenta), -1 error (salidas intactas).
+///
+/// # Safety (C side)
+/// `out_words` con capacidad para 6 u32; `out_n` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_tst_imm_seq(
+    is64: c_int,
+    dst: u8,
+    rn: u8,
+    scratch: u8,
+    imm: i64,
+    out_words: *mut u32,
+    out_n: *mut u32,
+) -> c_int {
+    if out_words.is_null() {
+        return -1;
+    }
+    match tst_imm_seq(is64 != 0, dst, rn, scratch, imm) {
+        Ok((words, n)) => {
+            unsafe {
+                core::ptr::copy_nonoverlapping(words.as_ptr(), out_words, n);
+                if !out_n.is_null() {
+                    *out_n = n as u32;
+                }
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Parches de salto (campos imm de palabras ya emitidas)
 // ---------------------------------------------------------------------------
 
@@ -727,6 +854,52 @@ pub fn patch_cbz(word: &mut u32, offset: i64) -> Res<()> {
     let imm = branch19(offset)?;
     *word = (*word & !(0x7_ffff << 5)) | (imm << 5);
     Ok(())
+}
+
+/// FFI parcheo B/BL (imm26): 0 ok, -1 fuera de rango (palabra intacta).
+///
+/// # Safety (C side)
+/// `word` debe apuntar a una instrucción ya emitida o plantilla válida.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_patch_b(word: *mut u32, offset: i64) -> c_int {
+    if word.is_null() {
+        return -1;
+    }
+    // SAFETY: contrato del llamante (puntero a palabra de instrucción).
+    match patch_b(unsafe { &mut *word }, offset) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}
+
+/// FFI parcheo B.cond (imm19): 0 ok, -1 fuera de rango (palabra intacta).
+///
+/// # Safety (C side)
+/// `word` debe apuntar a una instrucción ya emitida o plantilla válida.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_patch_bcond(word: *mut u32, offset: i64) -> c_int {
+    if word.is_null() {
+        return -1;
+    }
+    match patch_bcond(unsafe { &mut *word }, offset) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
+}
+
+/// FFI parcheo CBZ/CBNZ (imm19): 0 ok, -1 fuera de rango (palabra intacta).
+///
+/// # Safety (C side)
+/// `word` debe apuntar a una instrucción ya emitida o plantilla válida.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_patch_cbz(word: *mut u32, offset: i64) -> c_int {
+    if word.is_null() {
+        return -1;
+    }
+    match patch_cbz(unsafe { &mut *word }, offset) {
+        Ok(()) => 0,
+        Err(_) => -1,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1273,6 +1446,99 @@ mod tests {
             box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SHL, 0, 0, 0, 1, 2, 32, words.as_mut_ptr(), &mut n)
         };
         assert_eq!(rc, -1);
+    }
+
+    #[test]
+    fn cmp_tst_secuencias() {
+        // CMP imm12 directo: 0, positivos y el límite 0xfff
+        let (w, n) = cmp_imm_seq(true, 5, 0, 2, 5).unwrap();
+        assert_eq!((n, w[0]), (1, 0xF100_1405));
+        let (w, n) = cmp_imm_seq(true, 31, 1, 2, 0xfff).unwrap();
+        assert_eq!((n, w[0]), (1, 0xF13F_FC3F)); // SUBS XZR (CMP clásico)
+        let (w, n) = cmp_imm_seq(false, 31, 1, 2, 0).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(w[0], addsub_imm(false, true, true, false, 0, 1, 31).unwrap());
+        // CMP negativo: materializa (MOVN) + SUBS reg
+        let (w, n) = cmp_imm_seq(true, 5, 0, 2, -1).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(w[0], movn(true, 0, 0, 2).unwrap());
+        assert_eq!(w[1], 0xEB02_0005);
+        // CMP constante arbitraria 64 bits: MOVZ+3*MOVK + SUBS(reg) = 5
+        let (_, n) = cmp_imm_seq(true, 31, 0, 2, 0x0123_4567_89AB_CDEFu64 as i64).unwrap();
+        assert_eq!(n, 5);
+        // CMP 32 bits fuera de imm12: MOV32 (2) + SUBSw(reg) = 3
+        let (_, n) = cmp_imm_seq(false, 31, 0, 2, 0x1234_5678).unwrap();
+        assert_eq!(n, 3);
+        // TST bitmask: 1 instrucción ANDS (dst scratch de Box64 y XZR)
+        let (w, n) = tst_imm_seq(true, 3, 1, 3, 0x5555_5555_5555_5555u64 as i64).unwrap();
+        assert_eq!((n, w[0]), (1, 0xF200_F023));
+        let (w, n) = tst_imm_seq(true, 31, 1, 2, 0x5555_5555_5555_5555u64 as i64).unwrap();
+        assert_eq!((n, w[0]), (1, 0xF200_F03F));
+        // TST 0 no es bitmask: materializa + ANDS reg
+        let (w, n) = tst_imm_seq(true, 3, 1, 3, 0).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(w[0], 0xD280_0003);
+        assert_eq!(w[1], logic_reg(true, 0b11, 0, false, 3, 0, 1, 3).unwrap());
+        // TST constante no encodable: 4 MOV + ANDS(reg) = 5
+        let (_, n) = tst_imm_seq(true, 3, 1, 3, 0x0123_4567_89AB_CDEFu64 as i64).unwrap();
+        assert_eq!(n, 5);
+        // Determinismo y errores
+        assert_eq!(
+            cmp_imm_seq(true, 5, 0, 2, 0x1000).unwrap(),
+            cmp_imm_seq(true, 5, 0, 2, 0x1000).unwrap()
+        );
+        assert!(cmp_imm_seq(true, 5, 32, 2, 0).is_err());
+        assert!(tst_imm_seq(true, 3, 1, 32, 0x0123_4567_89AB_CDEFu64 as i64).is_err());
+        // FFI
+        let mut words = [0xDEAD_BEEFu32; 6];
+        let mut n = 0u32;
+        let rc = unsafe { box64_rust_arm64_cmp_imm_seq(1, 31, 1, 2, -1, words.as_mut_ptr(), &mut n) };
+        assert_eq!((rc, n), (0, 2));
+        assert_eq!(words[1], 0xEB02_003F);
+        let rc = unsafe { box64_rust_arm64_tst_imm_seq(1, 3, 1, 3, 0x5555_5555_5555_5555u64 as i64, words.as_mut_ptr(), &mut n) };
+        assert_eq!((rc, n), (0, 1));
+        assert_eq!(words[0], 0xF200_F023);
+    }
+
+    #[test]
+    fn parcheo_saltos_rangos() {
+        // Adelante y atrás (bucles): offset en bytes, múltiplo de 4
+        let mut w = bcond(1, 0).unwrap();
+        patch_bcond(&mut w, -40).unwrap();
+        assert_eq!(w, bcond(1, -40).unwrap());
+        patch_bcond(&mut w, 40).unwrap();
+        assert_eq!(w, bcond(1, 40).unwrap());
+        let mut w = cbz_cbnz(true, false, 0, 2).unwrap();
+        patch_cbz(&mut w, -16).unwrap();
+        assert_eq!(w, cbz_cbnz(true, false, -16, 2).unwrap());
+        let mut w = b(0).unwrap();
+        patch_b(&mut w, -8).unwrap();
+        assert_eq!(w, b(-8).unwrap());
+        // Límites imm19: ±1 MiB en bytes (palabras -262144..=262143)
+        let mut w = bcond(0, 0).unwrap();
+        assert!(patch_bcond(&mut w, 1_048_572).is_ok());
+        assert!(patch_bcond(&mut w, -1_048_576).is_ok());
+        let keep = w;
+        assert!(patch_bcond(&mut w, 1_048_576).is_err());
+        assert!(patch_bcond(&mut w, -1_048_580).is_err());
+        assert!(patch_cbz(&mut w, 2).is_err()); // no múltiplo de 4
+        assert_eq!(w, keep); // error ⇒ palabra intacta (sin truncar)
+        // Límites imm26 (B/BL): ±128 MiB
+        let mut w = b(0).unwrap();
+        assert!(patch_b(&mut w, 134_217_724).is_ok());
+        assert!(patch_b(&mut w, -134_217_728).is_ok());
+        let keep = w;
+        assert!(patch_b(&mut w, 134_217_728).is_err());
+        assert_eq!(w, keep);
+        // FFI
+        let mut w = bcond(2, 0).unwrap();
+        assert_eq!(unsafe { box64_rust_arm64_patch_bcond(&mut w, -12) }, 0);
+        assert_eq!(w, bcond(2, -12).unwrap());
+        let keep = w;
+        assert_eq!(unsafe { box64_rust_arm64_patch_bcond(&mut w, 2_000_000) }, -1);
+        assert_eq!(w, keep);
+        assert_eq!(unsafe { box64_rust_arm64_patch_cbz(std::ptr::null_mut(), 16) }, -1);
+        assert_eq!(unsafe { box64_rust_arm64_patch_b(std::ptr::null_mut(), 16) }, -1);
     }
 
     #[test]

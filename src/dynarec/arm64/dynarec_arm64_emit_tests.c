@@ -19,6 +19,9 @@
 #include "dynarec_arm64_private.h"
 #include "dynarec_arm64_functions.h"
 #include "../dynarec_helper.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 
 // emit CMP32 instruction, from cmp s1, s2, using s3 and s4 as scratch
 void emit_cmp32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3, int s4, int s5)
@@ -36,6 +39,98 @@ void emit_cmp32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3
         BICxw(s4, s2, s1);      // s4 = ~op1 & op2
     }
     SUBSxw_REG(s5, s1, s2);   // res = s1 - s2
+    IFX_PENDOR0 {
+        STRxw_U12(s5, xEmu, offsetof(x64emu_t, res));
+    }
+    IFX(X_AF) {
+        ANDxw_REG(s3, s3, s5);   // s3 = (~op1 | op2) & res
+        ORRxw_REG(s3, s3, s4);   // s3 = (~op1 & op2) | ((~op1 | op2) & res)
+        LSRxw(s4, s3, 3);
+        BFIx(xFlags, s4, F_AF, 1);    // AF: bc & 0x08
+    }
+    IFX(X_ZF) {
+        IFNATIVE(NF_EQ) {} else {
+            CSETw(s4, cEQ);
+            BFIw(xFlags, s4, F_ZF, 1);
+        }
+    }
+    IFX(X_CF) {
+        // inverted carry
+        IFNATIVE(NF_CF) {
+            GEN_INVERTED_CARRY();
+        } else {
+            CSETw(s4, cCC);
+            BFIw(xFlags, s4, F_CF, 1);
+        }
+    }
+    IFX(X_OF) {
+        IFNATIVE(NF_VF) {} else {
+            CSETw(s4, cVS);
+            BFIw(xFlags, s4, F_OF, 1);
+        }
+    }
+    IFX(X_SF) {
+        IFNATIVE(NF_SF) {} else {
+            LSRxw(s3, s5, (rex.w)?63:31);
+            BFIw(xFlags, s3, F_SF, 1);
+        }
+    }
+    IFX(X_PF) {
+        emit_pf(dyn, ninst, s5, s4);
+    }
+}
+
+// emit CMP32 instruction, from cmp s1 , c, using s3 and s4 as scratch, s5 as res, scratch holds c when needed (PEND/AF)
+void emit_cmp32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int scratch, int s3, int s4, int s5)
+{
+    MAYUSE(scratch);
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.3 (Rust): palabra SUBS (imm12 directa o por registro)
+    // planificada en Rust. La materialización de c en `scratch` sigue
+    // el patrón de emit_sub32c: hace falta si se guarda op2 (PEND), si
+    // se calcula AF, o si el núcleo es por registro (n>1) — en el resto
+    // de casos la forma imm12 no la necesita.
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_cmp_imm_seq(rex.w, s5, s1, scratch, c, words, &n)==0 && n) {
+            IFX_PENDOR0 {
+                STRxw_U12(s1, xEmu, offsetof(x64emu_t, op1));
+                MOV64xw(scratch, c);
+                STRxw_U12(scratch, xEmu, offsetof(x64emu_t, op2));
+                SET_DF(s4, rex.w?d_cmp64:d_cmp32);
+            } else {
+                SET_DFNONE();
+            }
+            IFX(X_AF) {
+                IFX_PENDOR0 {} else { MOV64xw(scratch, c); }
+                ORNxw_REG(s3, scratch, s1);  // s3 = ~op1 | op2
+                BICxw(s4, scratch, s1);      // s4 = ~op1 & op2
+            }
+            if(n>1) {
+                IFX_PENDOR0 {} else { IFX(X_AF) {} else { MOV64xw(scratch, c); } }
+            }
+            EMIT(words[n-1]);
+            goto rust_cmp_done;
+        }
+    }
+#endif
+    MOV64xw(scratch, c);
+    IFX_PENDOR0 {
+        STRxw_U12(s1, xEmu, offsetof(x64emu_t, op1));
+        STRxw_U12(scratch, xEmu, offsetof(x64emu_t, op2));
+        SET_DF(s4, rex.w?d_cmp64:d_cmp32);
+    } else {
+        SET_DFNONE();
+    }
+    IFX(X_AF) {
+        ORNxw_REG(s3, scratch, s1);  // s3 = ~op1 | op2
+        BICxw(s4, scratch, s1);      // s4 = ~op1 & op2
+    }
+    SUBSxw_REG(s5, s1, scratch);   // res = s1 - c
+#ifdef BOX64_WITH_RUST_CORE
+    rust_cmp_done:
+#endif
     IFX_PENDOR0 {
         STRxw_U12(s5, xEmu, offsetof(x64emu_t, res));
     }
@@ -376,12 +471,29 @@ void emit_test32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, i
     IFX(X_AF) {
         BFCw(xFlags, F_AF, 1);
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.3 (Rust): núcleo ANDS (bitmask o materializar+reg)
+    // planificado en Rust; el resto (flags) sigue en C.
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_tst_imm_seq(rex.w, s3, s1, s3, c, words, &n)==0) {
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+        } else if(mask) {
+            ANDSxw_mask(s3, s1, (mask>>12)&1, mask&0x3F, (mask>>6)&0x3F);
+        } else {
+            MOV64xw(s3, c);
+            ANDSxw_REG(s3, s1, s3);   // res = s1 & s2
+        }
+    }
+#else
     if(mask) {
         ANDSxw_mask(s3, s1, (mask>>12)&1, mask&0x3F, (mask>>6)&0x3F);
     } else {
         MOV64xw(s3, c);
         ANDSxw_REG(s3, s1, s3);   // res = s1 & s2
     }
+#endif
     IFX_PENDOR0 {
         STRxw_U12(s3, xEmu, offsetof(x64emu_t, res));
     }

@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 15
+#define BOX64_RUST_ABI_VERSION 16
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -1340,6 +1340,58 @@ int box64_rust_arm64_alu_imm_seq(uint32_t op,
                                  int64_t imm,
                                  uint32_t *out_words,
                                  uint32_t *out_n);
+
+/**
+ * FFI CMP-inmediato: 0 ok (palabras+cuenta), -1 error (salidas intactas).
+ *
+ * # Safety (C side)
+ * `out_words` con capacidad para 6 u32; `out_n` válido o nulo.
+ */
+int box64_rust_arm64_cmp_imm_seq(int is64,
+                                 uint8_t dst,
+                                 uint8_t rn,
+                                 uint8_t scratch,
+                                 int64_t imm,
+                                 uint32_t *out_words,
+                                 uint32_t *out_n);
+
+/**
+ * FFI TST-inmediato: 0 ok (palabras+cuenta), -1 error (salidas intactas).
+ *
+ * # Safety (C side)
+ * `out_words` con capacidad para 6 u32; `out_n` válido o nulo.
+ */
+int box64_rust_arm64_tst_imm_seq(int is64,
+                                 uint8_t dst,
+                                 uint8_t rn,
+                                 uint8_t scratch,
+                                 int64_t imm,
+                                 uint32_t *out_words,
+                                 uint32_t *out_n);
+
+/**
+ * FFI parcheo B/BL (imm26): 0 ok, -1 fuera de rango (palabra intacta).
+ *
+ * # Safety (C side)
+ * `word` debe apuntar a una instrucción ya emitida o plantilla válida.
+ */
+int box64_rust_arm64_patch_b(uint32_t *word, int64_t offset);
+
+/**
+ * FFI parcheo B.cond (imm19): 0 ok, -1 fuera de rango (palabra intacta).
+ *
+ * # Safety (C side)
+ * `word` debe apuntar a una instrucción ya emitida o plantilla válida.
+ */
+int box64_rust_arm64_patch_bcond(uint32_t *word, int64_t offset);
+
+/**
+ * FFI parcheo CBZ/CBNZ (imm19): 0 ok, -1 fuera de rango (palabra intacta).
+ *
+ * # Safety (C side)
+ * `word` debe apuntar a una instrucción ya emitida o plantilla válida.
+ */
+int box64_rust_arm64_patch_cbz(uint32_t *word, int64_t offset);
 
 /**
  * Codifica B/BL: 0 ok, -1 error (rango/alineación, `*out` intacto).
