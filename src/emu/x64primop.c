@@ -122,6 +122,7 @@ static const __int128 INT128_MIN = -INT128_MAX - 1;
 REMARKS:
 Implements the AAA instruction and side effects.
 ****************************************************************************/
+#ifndef BOX64_WITH_RUST_CORE
 uint16_t aaa16(x64emu_t *emu, uint16_t d)
 {
 	uint16_t	res;
@@ -1620,3 +1621,323 @@ void div64(x64emu_t *emu, uint64_t s)
 	R_RAX = (uint64_t)div;
 	R_RDX = (uint64_t)mod;
 }
+
+#else // BOX64_WITH_RUST_CORE
+// Fase 6.2 (Rust): primitivas ALU de este fichero delegan en
+// rust_core/src/alu.rs. Los prototipos van aquí porque cbindgen no
+// expande la macro generadora de wrappers en Rust; los símbolos sí
+// existen en libbox64_rust.a. cputype se pasa siempre explícito
+// (CHECK_FLAGS interno de Rust lo necesita para las diferidas).
+uint16_t box64_rust_aaa16(Box64X64Emu* emu, uint16_t d, int cputype);
+uint16_t box64_rust_aas16(Box64X64Emu* emu, uint16_t d, int cputype);
+uint16_t box64_rust_aad16(Box64X64Emu* emu, uint16_t d, uint8_t base, int cputype);
+uint16_t box64_rust_aam16(Box64X64Emu* emu, uint8_t d, uint8_t base, int cputype);
+uint8_t box64_rust_adc8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+uint16_t box64_rust_adc16(Box64X64Emu* emu, uint16_t d, uint16_t s, int cputype);
+uint32_t box64_rust_adc32(Box64X64Emu* emu, uint32_t d, uint32_t s, int cputype);
+uint64_t box64_rust_adc64(Box64X64Emu* emu, uint64_t d, uint64_t s, int cputype);
+uint8_t box64_rust_cmp8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+uint16_t box64_rust_cmp16(Box64X64Emu* emu, uint16_t d, uint16_t s, int cputype);
+uint32_t box64_rust_cmp32(Box64X64Emu* emu, uint32_t d, uint32_t s, int cputype);
+uint64_t box64_rust_cmp64(Box64X64Emu* emu, uint64_t d, uint64_t s, int cputype);
+uint8_t box64_rust_sbb8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+uint16_t box64_rust_sbb16(Box64X64Emu* emu, uint16_t d, uint16_t s, int cputype);
+uint32_t box64_rust_sbb32(Box64X64Emu* emu, uint32_t d, uint32_t s, int cputype);
+uint64_t box64_rust_sbb64(Box64X64Emu* emu, uint64_t d, uint64_t s, int cputype);
+uint8_t box64_rust_daa8(Box64X64Emu* emu, uint8_t d, int cputype);
+uint8_t box64_rust_das8(Box64X64Emu* emu, uint8_t d, int cputype);
+void box64_rust_test8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+void box64_rust_test16(Box64X64Emu* emu, uint16_t d, uint16_t s, int cputype);
+void box64_rust_test32(Box64X64Emu* emu, uint32_t d, uint32_t s, int cputype);
+void box64_rust_test64(Box64X64Emu* emu, uint64_t d, uint64_t s, int cputype);
+uint8_t box64_rust_rcl8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+uint16_t box64_rust_rcl16(Box64X64Emu* emu, uint16_t d, uint8_t s, int cputype);
+uint32_t box64_rust_rcl32(Box64X64Emu* emu, uint32_t d, uint8_t s, int cputype);
+uint64_t box64_rust_rcl64(Box64X64Emu* emu, uint64_t d, uint8_t s, int cputype);
+uint8_t box64_rust_rcr8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+uint16_t box64_rust_rcr16(Box64X64Emu* emu, uint16_t d, uint8_t s, int cputype);
+uint32_t box64_rust_rcr32(Box64X64Emu* emu, uint32_t d, uint8_t s, int cputype);
+uint64_t box64_rust_rcr64(Box64X64Emu* emu, uint64_t d, uint8_t s, int cputype);
+uint8_t box64_rust_rol8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+uint16_t box64_rust_rol16(Box64X64Emu* emu, uint16_t d, uint8_t s, int cputype);
+uint32_t box64_rust_rol32(Box64X64Emu* emu, uint32_t d, uint8_t s, int cputype);
+uint64_t box64_rust_rol64(Box64X64Emu* emu, uint64_t d, uint8_t s, int cputype);
+uint8_t box64_rust_ror8(Box64X64Emu* emu, uint8_t d, uint8_t s, int cputype);
+uint16_t box64_rust_ror16(Box64X64Emu* emu, uint16_t d, uint8_t s, int cputype);
+uint32_t box64_rust_ror32(Box64X64Emu* emu, uint32_t d, uint8_t s, int cputype);
+uint64_t box64_rust_ror64(Box64X64Emu* emu, uint64_t d, uint8_t s, int cputype);
+uint16_t box64_rust_shld16(Box64X64Emu* emu, uint16_t d, uint16_t fill, uint8_t s, int cputype);
+uint32_t box64_rust_shld32(Box64X64Emu* emu, uint32_t d, uint32_t fill, uint8_t s, int cputype);
+uint64_t box64_rust_shld64(Box64X64Emu* emu, uint64_t d, uint64_t fill, uint8_t s, int cputype);
+uint16_t box64_rust_shrd16(Box64X64Emu* emu, uint16_t d, uint16_t fill, uint8_t s, int cputype);
+uint32_t box64_rust_shrd32(Box64X64Emu* emu, uint32_t d, uint32_t fill, uint8_t s, int cputype);
+uint64_t box64_rust_shrd64(Box64X64Emu* emu, uint64_t d, uint64_t fill, uint8_t s, int cputype);
+void box64_rust_div8(Box64X64Emu* emu, uint8_t s, int cputype);
+void box64_rust_div16(Box64X64Emu* emu, uint16_t s, int cputype);
+void box64_rust_div32(Box64X64Emu* emu, uint32_t s, int cputype);
+void box64_rust_div64(Box64X64Emu* emu, uint64_t s, int cputype);
+void box64_rust_idiv8(Box64X64Emu* emu, uint8_t s, int cputype);
+void box64_rust_idiv16(Box64X64Emu* emu, uint16_t s, int cputype);
+void box64_rust_idiv32(Box64X64Emu* emu, uint32_t s, int cputype);
+void box64_rust_idiv64(Box64X64Emu* emu, uint64_t s, int cputype);
+
+uint16_t aaa16(x64emu_t *emu, uint16_t d)
+{
+    return box64_rust_aaa16((Box64X64Emu*)emu, d, BOX64ENV(cputype));
+}
+
+uint16_t aas16(x64emu_t *emu, uint16_t d)
+{
+    return box64_rust_aas16((Box64X64Emu*)emu, d, BOX64ENV(cputype));
+}
+
+uint16_t aad16(x64emu_t *emu, uint16_t d, uint8_t base)
+{
+    return box64_rust_aad16((Box64X64Emu*)emu, d, base, BOX64ENV(cputype));
+}
+
+uint16_t aam16(x64emu_t *emu, uint8_t d, uint8_t base)
+{
+    return box64_rust_aam16((Box64X64Emu*)emu, d, base, BOX64ENV(cputype));
+}
+
+uint8_t adc8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    return box64_rust_adc8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t adc16(x64emu_t *emu, uint16_t d, uint16_t s)
+{
+    return box64_rust_adc16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint32_t adc32(x64emu_t *emu, uint32_t d, uint32_t s)
+{
+    return box64_rust_adc32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint64_t adc64(x64emu_t *emu, uint64_t d, uint64_t s)
+{
+    return box64_rust_adc64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint8_t cmp8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    return box64_rust_cmp8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t cmp16(x64emu_t *emu, uint16_t d, uint16_t s)
+{
+    return box64_rust_cmp16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint32_t cmp32(x64emu_t *emu, uint32_t d, uint32_t s)
+{
+    return box64_rust_cmp32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint64_t cmp64(x64emu_t *emu, uint64_t d, uint64_t s)
+{
+    return box64_rust_cmp64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint8_t sbb8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    return box64_rust_sbb8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t sbb16(x64emu_t *emu, uint16_t d, uint16_t s)
+{
+    return box64_rust_sbb16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint32_t sbb32(x64emu_t *emu, uint32_t d, uint32_t s)
+{
+    return box64_rust_sbb32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint64_t sbb64(x64emu_t *emu, uint64_t d, uint64_t s)
+{
+    return box64_rust_sbb64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint8_t daa8(x64emu_t *emu, uint8_t d)
+{
+    return box64_rust_daa8((Box64X64Emu*)emu, d, BOX64ENV(cputype));
+}
+
+uint8_t das8(x64emu_t *emu, uint8_t d)
+{
+    return box64_rust_das8((Box64X64Emu*)emu, d, BOX64ENV(cputype));
+}
+
+void test8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    box64_rust_test8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+void test16(x64emu_t *emu, uint16_t d, uint16_t s)
+{
+    box64_rust_test16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+void test32(x64emu_t *emu, uint32_t d, uint32_t s)
+{
+    box64_rust_test32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+void test64(x64emu_t *emu, uint64_t d, uint64_t s)
+{
+    box64_rust_test64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint8_t rcl8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    return box64_rust_rcl8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t rcl16(x64emu_t *emu, uint16_t d, uint8_t s)
+{
+    return box64_rust_rcl16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint32_t rcl32(x64emu_t *emu, uint32_t d, uint8_t s)
+{
+    return box64_rust_rcl32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint64_t rcl64(x64emu_t *emu, uint64_t d, uint8_t s)
+{
+    return box64_rust_rcl64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint8_t rcr8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    return box64_rust_rcr8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t rcr16(x64emu_t *emu, uint16_t d, uint8_t s)
+{
+    return box64_rust_rcr16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint32_t rcr32(x64emu_t *emu, uint32_t d, uint8_t s)
+{
+    return box64_rust_rcr32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint64_t rcr64(x64emu_t *emu, uint64_t d, uint8_t s)
+{
+    return box64_rust_rcr64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint8_t rol8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    return box64_rust_rol8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t rol16(x64emu_t *emu, uint16_t d, uint8_t s)
+{
+    return box64_rust_rol16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint32_t rol32(x64emu_t *emu, uint32_t d, uint8_t s)
+{
+    return box64_rust_rol32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint64_t rol64(x64emu_t *emu, uint64_t d, uint8_t s)
+{
+    return box64_rust_rol64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint8_t ror8(x64emu_t *emu, uint8_t d, uint8_t s)
+{
+    return box64_rust_ror8((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t ror16(x64emu_t *emu, uint16_t d, uint8_t s)
+{
+    return box64_rust_ror16((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint32_t ror32(x64emu_t *emu, uint32_t d, uint8_t s)
+{
+    return box64_rust_ror32((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint64_t ror64(x64emu_t *emu, uint64_t d, uint8_t s)
+{
+    return box64_rust_ror64((Box64X64Emu*)emu, d, s, BOX64ENV(cputype));
+}
+
+uint16_t shld16(x64emu_t *emu, uint16_t d, uint16_t fill, uint8_t s)
+{
+    return box64_rust_shld16((Box64X64Emu*)emu, d, fill, s, BOX64ENV(cputype));
+}
+
+uint32_t shld32(x64emu_t *emu, uint32_t d, uint32_t fill, uint8_t s)
+{
+    return box64_rust_shld32((Box64X64Emu*)emu, d, fill, s, BOX64ENV(cputype));
+}
+
+uint64_t shld64(x64emu_t *emu, uint64_t d, uint64_t fill, uint8_t s)
+{
+    return box64_rust_shld64((Box64X64Emu*)emu, d, fill, s, BOX64ENV(cputype));
+}
+
+uint16_t shrd16(x64emu_t *emu, uint16_t d, uint16_t fill, uint8_t s)
+{
+    return box64_rust_shrd16((Box64X64Emu*)emu, d, fill, s, BOX64ENV(cputype));
+}
+
+uint32_t shrd32(x64emu_t *emu, uint32_t d, uint32_t fill, uint8_t s)
+{
+    return box64_rust_shrd32((Box64X64Emu*)emu, d, fill, s, BOX64ENV(cputype));
+}
+
+uint64_t shrd64(x64emu_t *emu, uint64_t d, uint64_t fill, uint8_t s)
+{
+    return box64_rust_shrd64((Box64X64Emu*)emu, d, fill, s, BOX64ENV(cputype));
+}
+
+void div8(x64emu_t *emu, uint8_t s)
+{
+    box64_rust_div8((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+
+void div16(x64emu_t *emu, uint16_t s)
+{
+    box64_rust_div16((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+
+void div32(x64emu_t *emu, uint32_t s)
+{
+    box64_rust_div32((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+
+void div64(x64emu_t *emu, uint64_t s)
+{
+    box64_rust_div64((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+
+void idiv8(x64emu_t *emu, uint8_t s)
+{
+    box64_rust_idiv8((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+
+void idiv16(x64emu_t *emu, uint16_t s)
+{
+    box64_rust_idiv16((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+
+void idiv32(x64emu_t *emu, uint32_t s)
+{
+    box64_rust_idiv32((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+
+void idiv64(x64emu_t *emu, uint64_t s)
+{
+    box64_rust_idiv64((Box64X64Emu*)emu, s, BOX64ENV(cputype));
+}
+#endif // BOX64_WITH_RUST_CORE

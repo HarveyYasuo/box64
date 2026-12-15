@@ -675,7 +675,8 @@ void applyFlushTo0(x64emu_t* emu)
 #ifdef BOX64_WITH_RUST_CORE
 // Fase 6.1 (Rust): el espejo Box64X64Emu (prefijo de x64emu_t hasta `res`)
 // debe coincidir byte a byte; si no, fallar la compilación, nunca corromper.
-_Static_assert(sizeof(Box64X64Emu) == offsetof(x64emu_t, res) + sizeof(multiuint_t), "Box64X64Emu prefix size mismatch");
+_Static_assert(sizeof(Box64X64Emu) == offsetof(x64emu_t, error) + sizeof(int), "Box64X64Emu prefix size mismatch");
+_Static_assert(offsetof(Box64X64Emu, error) == offsetof(x64emu_t, error), "error offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, regs) == offsetof(x64emu_t, regs), "regs offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, eflags) == offsetof(x64emu_t, eflags), "eflags offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, ip) == offsetof(x64emu_t, ip), "ip offset mismatch");

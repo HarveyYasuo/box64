@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 9
+#define BOX64_RUST_ABI_VERSION 10
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -55,6 +55,11 @@
 #define SHDR_SIZE 64
 
 #define SYM_SIZE 24
+
+/**
+ * `ERR_DIVBY0` (x64emu_private.h): se fija en `emu.error`, sin señal inmediata.
+ */
+#define ERR_DIVBY0 2
 
 /**
  * Handle para `mapallmem` (flags `mem_flag_t` por rango).

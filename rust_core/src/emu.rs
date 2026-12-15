@@ -20,104 +20,104 @@ use core::ffi::c_int;
 // deferred_flags_t (orden idéntico a regs.h)
 // ---------------------------------------------------------------------------
 
-const D_NONE: i32 = 0;
-const D_ADD8: i32 = 1;
-const D_ADD8B: i32 = 2;
-const D_ADD16: i32 = 3;
-const D_ADD16B: i32 = 4;
-const D_ADD32: i32 = 5;
-const D_ADD32B: i32 = 6;
-const D_ADD64: i32 = 7;
-const D_AND8: i32 = 8;
-const D_AND16: i32 = 9;
-const D_AND32: i32 = 10;
-const D_AND64: i32 = 11;
-const D_DEC8: i32 = 12;
-const D_DEC16: i32 = 13;
-const D_DEC32: i32 = 14;
-const D_DEC64: i32 = 15;
-const D_INC8: i32 = 16;
-const D_INC16: i32 = 17;
-const D_INC32: i32 = 18;
-const D_INC64: i32 = 19;
-const D_IMUL8: i32 = 20;
-const D_IMUL16: i32 = 21;
-const D_IMUL32: i32 = 22;
-const D_IMUL64: i32 = 23;
-const D_OR8: i32 = 24;
-const D_OR16: i32 = 25;
-const D_OR32: i32 = 26;
-const D_OR64: i32 = 27;
-const D_MUL8: i32 = 28;
-const D_MUL16: i32 = 29;
-const D_MUL32: i32 = 30;
-const D_MUL64: i32 = 31;
-const D_NEG8: i32 = 32;
-const D_NEG16: i32 = 33;
-const D_NEG32: i32 = 34;
-const D_NEG64: i32 = 35;
-const D_SHL8: i32 = 36;
-const D_SHL16: i32 = 37;
-const D_SHL32: i32 = 38;
-const D_SHL64: i32 = 39;
-const D_SHR8: i32 = 40;
-const D_SHR16: i32 = 41;
-const D_SHR32: i32 = 42;
-const D_SHR64: i32 = 43;
-const D_SAR8: i32 = 44;
-const D_SAR16: i32 = 45;
-const D_SAR32: i32 = 46;
-const D_SAR64: i32 = 47;
-const D_SUB8: i32 = 48;
-const D_SUB16: i32 = 49;
-const D_SUB32: i32 = 50;
-const D_SUB64: i32 = 51;
-const D_XOR8: i32 = 52;
-const D_XOR16: i32 = 53;
-const D_XOR32: i32 = 54;
-const D_XOR64: i32 = 55;
-const D_CMP8: i32 = 56;
-const D_CMP16: i32 = 57;
-const D_CMP32: i32 = 58;
-const D_CMP64: i32 = 59;
-const D_TST8: i32 = 60;
-const D_TST16: i32 = 61;
-const D_TST32: i32 = 62;
-const D_TST64: i32 = 63;
-const D_ADC8: i32 = 64;
-const D_ADC8B: i32 = 65;
-const D_ADC16: i32 = 66;
-const D_ADC16B: i32 = 67;
-const D_ADC32: i32 = 68;
-const D_ADC32B: i32 = 69;
-const D_ADC64: i32 = 70;
-const D_SBB8: i32 = 71;
-const D_SBB16: i32 = 72;
-const D_SBB32: i32 = 73;
-const D_SBB64: i32 = 74;
-const D_ROL8: i32 = 75;
-const D_ROL16: i32 = 76;
-const D_ROL32: i32 = 77;
-const D_ROL64: i32 = 78;
-const D_ROR8: i32 = 79;
-const D_ROR16: i32 = 80;
-const D_ROR32: i32 = 81;
-const D_ROR64: i32 = 82;
-const D_SHRD16: i32 = 83;
-const D_SHRD32: i32 = 84;
-const D_SHRD64: i32 = 85;
-const D_SHLD16: i32 = 86;
-const D_SHLD32: i32 = 87;
-const D_SHLD64: i32 = 88;
-const D_UNKNOWN: i32 = 89;
+pub(crate) const D_NONE: i32 = 0;
+pub(crate) const D_ADD8: i32 = 1;
+pub(crate) const D_ADD8B: i32 = 2;
+pub(crate) const D_ADD16: i32 = 3;
+pub(crate) const D_ADD16B: i32 = 4;
+pub(crate) const D_ADD32: i32 = 5;
+pub(crate) const D_ADD32B: i32 = 6;
+pub(crate) const D_ADD64: i32 = 7;
+pub(crate) const D_AND8: i32 = 8;
+pub(crate) const D_AND16: i32 = 9;
+pub(crate) const D_AND32: i32 = 10;
+pub(crate) const D_AND64: i32 = 11;
+pub(crate) const D_DEC8: i32 = 12;
+pub(crate) const D_DEC16: i32 = 13;
+pub(crate) const D_DEC32: i32 = 14;
+pub(crate) const D_DEC64: i32 = 15;
+pub(crate) const D_INC8: i32 = 16;
+pub(crate) const D_INC16: i32 = 17;
+pub(crate) const D_INC32: i32 = 18;
+pub(crate) const D_INC64: i32 = 19;
+pub(crate) const D_IMUL8: i32 = 20;
+pub(crate) const D_IMUL16: i32 = 21;
+pub(crate) const D_IMUL32: i32 = 22;
+pub(crate) const D_IMUL64: i32 = 23;
+pub(crate) const D_OR8: i32 = 24;
+pub(crate) const D_OR16: i32 = 25;
+pub(crate) const D_OR32: i32 = 26;
+pub(crate) const D_OR64: i32 = 27;
+pub(crate) const D_MUL8: i32 = 28;
+pub(crate) const D_MUL16: i32 = 29;
+pub(crate) const D_MUL32: i32 = 30;
+pub(crate) const D_MUL64: i32 = 31;
+pub(crate) const D_NEG8: i32 = 32;
+pub(crate) const D_NEG16: i32 = 33;
+pub(crate) const D_NEG32: i32 = 34;
+pub(crate) const D_NEG64: i32 = 35;
+pub(crate) const D_SHL8: i32 = 36;
+pub(crate) const D_SHL16: i32 = 37;
+pub(crate) const D_SHL32: i32 = 38;
+pub(crate) const D_SHL64: i32 = 39;
+pub(crate) const D_SHR8: i32 = 40;
+pub(crate) const D_SHR16: i32 = 41;
+pub(crate) const D_SHR32: i32 = 42;
+pub(crate) const D_SHR64: i32 = 43;
+pub(crate) const D_SAR8: i32 = 44;
+pub(crate) const D_SAR16: i32 = 45;
+pub(crate) const D_SAR32: i32 = 46;
+pub(crate) const D_SAR64: i32 = 47;
+pub(crate) const D_SUB8: i32 = 48;
+pub(crate) const D_SUB16: i32 = 49;
+pub(crate) const D_SUB32: i32 = 50;
+pub(crate) const D_SUB64: i32 = 51;
+pub(crate) const D_XOR8: i32 = 52;
+pub(crate) const D_XOR16: i32 = 53;
+pub(crate) const D_XOR32: i32 = 54;
+pub(crate) const D_XOR64: i32 = 55;
+pub(crate) const D_CMP8: i32 = 56;
+pub(crate) const D_CMP16: i32 = 57;
+pub(crate) const D_CMP32: i32 = 58;
+pub(crate) const D_CMP64: i32 = 59;
+pub(crate) const D_TST8: i32 = 60;
+pub(crate) const D_TST16: i32 = 61;
+pub(crate) const D_TST32: i32 = 62;
+pub(crate) const D_TST64: i32 = 63;
+pub(crate) const D_ADC8: i32 = 64;
+pub(crate) const D_ADC8B: i32 = 65;
+pub(crate) const D_ADC16: i32 = 66;
+pub(crate) const D_ADC16B: i32 = 67;
+pub(crate) const D_ADC32: i32 = 68;
+pub(crate) const D_ADC32B: i32 = 69;
+pub(crate) const D_ADC64: i32 = 70;
+pub(crate) const D_SBB8: i32 = 71;
+pub(crate) const D_SBB16: i32 = 72;
+pub(crate) const D_SBB32: i32 = 73;
+pub(crate) const D_SBB64: i32 = 74;
+pub(crate) const D_ROL8: i32 = 75;
+pub(crate) const D_ROL16: i32 = 76;
+pub(crate) const D_ROL32: i32 = 77;
+pub(crate) const D_ROL64: i32 = 78;
+pub(crate) const D_ROR8: i32 = 79;
+pub(crate) const D_ROR16: i32 = 80;
+pub(crate) const D_ROR32: i32 = 81;
+pub(crate) const D_ROR64: i32 = 82;
+pub(crate) const D_SHRD16: i32 = 83;
+pub(crate) const D_SHRD32: i32 = 84;
+pub(crate) const D_SHRD64: i32 = 85;
+pub(crate) const D_SHLD16: i32 = 86;
+pub(crate) const D_SHLD32: i32 = 87;
+pub(crate) const D_SHLD64: i32 = 88;
+pub(crate) const D_UNKNOWN: i32 = 89;
 
 // Bits de eflags (x64flags_t.x64)
-const F_CF: u64 = 1 << 0;
-const F_PF: u64 = 1 << 2;
-const F_AF: u64 = 1 << 4;
-const F_ZF: u64 = 1 << 6;
-const F_SF: u64 = 1 << 7;
-const F_OF: u64 = 1 << 11;
+pub(crate) const F_CF: u64 = 1 << 0;
+pub(crate) const F_PF: u64 = 1 << 2;
+pub(crate) const F_AF: u64 = 1 << 4;
+pub(crate) const F_ZF: u64 = 1 << 6;
+pub(crate) const F_SF: u64 = 1 << 7;
+pub(crate) const F_OF: u64 = 1 << 11;
 
 /// Tamaño de una entrada `fpu_ld_t` según la configuración (ver doc arriba).
 #[cfg(target_arch = "x86_64")]
@@ -163,7 +163,20 @@ pub struct Box64X64Emu {
     pub op1: u64,
     pub op2: u64,
     pub res: u64,
+    // --- extendido en Fase 6.2 hasta `error` (para ERR_DIVBY0) ---
+    pub x64emu_parity_tab: *mut u32,
+    pub segs: [u16; 6],
+    pub dummy_seg: [u16; 2],
+    pub segs_offs: [u64; 6],
+    pub context: *mut core::ffi::c_void,
+    pub zero: u64,
+    pub sbiidx: [*mut core::ffi::c_void; 16],
+    pub quit: i32,
+    pub error: i32,
 }
+
+/// `ERR_DIVBY0` (x64emu_private.h): se fija en `emu.error`, sin señal inmediata.
+pub const ERR_DIVBY0: i32 = 2;
 
 impl Default for Box64X64Emu {
     fn default() -> Self {
@@ -189,6 +202,15 @@ impl Default for Box64X64Emu {
             op1: 0,
             op2: 0,
             res: 0,
+            x64emu_parity_tab: std::ptr::null_mut(),
+            segs: [0; 6],
+            dummy_seg: [0; 2],
+            segs_offs: [0; 6],
+            context: std::ptr::null_mut(),
+            zero: 0,
+            sbiidx: [std::ptr::null_mut(); 16],
+            quit: 0,
+            error: 0,
         }
     }
 }
@@ -207,7 +229,7 @@ pub(crate) const BOX64_X64EMU_OP2_OFFSET: usize = core::mem::offset_of!(Box64X64
 pub(crate) const BOX64_X64EMU_RES_OFFSET: usize = core::mem::offset_of!(Box64X64Emu, res);
 pub(crate) const BOX64_X64EMU_PREFIX_SIZE: usize = core::mem::size_of::<Box64X64Emu>();
 
-fn set_flag(e: &mut Box64X64Emu, bit: u64, cond: bool) {
+pub(crate) fn set_flag(e: &mut Box64X64Emu, bit: u64, cond: bool) {
     if cond {
         e.eflags |= bit;
     } else {
@@ -215,17 +237,17 @@ fn set_flag(e: &mut Box64X64Emu, bit: u64, cond: bool) {
     }
 }
 
-fn flag(e: &Box64X64Emu, bit: u64) -> bool {
+pub(crate) fn flag(e: &Box64X64Emu, bit: u64) -> bool {
     e.eflags & bit != 0
 }
 
 /// PF = paridad par del byte bajo (equivalente a la tabla de C).
-fn parity(byte: u8) -> bool {
+pub(crate) fn parity(byte: u8) -> bool {
     (byte as u32).count_ones() % 2 == 0
 }
 
 /// `XOR2(x)` de C: bit de paridad (impar) de `x`.
-fn xor2(x: u64) -> bool {
+pub(crate) fn xor2(x: u64) -> bool {
     ((x ^ (x >> 1)) & 1) != 0
 }
 

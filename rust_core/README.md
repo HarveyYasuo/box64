@@ -72,6 +72,15 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   portado a Rust ejecutando directamente sobre el `x64emu_t*` de C (ABI 9).
   Verificado también con `BOX64_DYNAREC=0` (intérprete puro): `ctest`
   60/60 en ambas builds y ambos modos.
+- [x] **Fase 6.2** — Primitivas ALU de `x64primop.c` en Rust (`alu.rs`,
+  ABI 10): adc/cmp/sbb, rcl/rcr/rol/ror, shld/shrd, test, daa/das/aaa/aas/
+  aad/aam y div/idiv con `#DE` limpio (`error |= ERR_DIVBY0`, sin panic ni
+  señal desde Rust; la prelación de flags y el retorno anticipado por
+  `cnt=0` replican el orden de C). `CHECK_FLAGS` se resuelve con el
+  `update_flags` interno (sin cruzar FFI). El prefijo de `x64emu_t` se
+  extendió hasta `error` (con asserts de offset). Los setters inline de
+  `x64primop.h` (add/sub/and/…) se quedan en C: solo escriben
+  `op1/op2/res/df`, que consume el `UpdateFlags` ya migrado.
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 

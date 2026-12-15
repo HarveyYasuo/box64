@@ -34,6 +34,16 @@ typedef struct Box64X64Emu {
     uint64_t op1;
     uint64_t op2;
     uint64_t res;
+    // Fase 6.2: extendido hasta `error` (para ERR_DIVBY0 de las divisiones)
+    uint32_t* x64emu_parity_tab;
+    uint16_t segs[6];
+    uint16_t dummy_seg[2];
+    uint64_t segs_offs[6];
+    void* context;
+    uint64_t zero;
+    void* sbiidx[16];
+    int32_t quit;
+    int32_t error;
 } Box64X64Emu;
 
 #endif // __BOX64EMU_RUST_H_
