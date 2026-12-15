@@ -24,6 +24,8 @@ pub mod protmap;
 pub mod alloc;
 /// Fase 3.5: storage del arreglo `p_blocks[]` (crecimiento exponencial).
 pub mod blocks;
+/// Fase 4.1: parser ELF64 zero-copy + huella de carga.
+pub mod elf;
 
 /// Fase 3.4: el `MmapAllocator` pasa a ser el asignador global del crate.
 /// A partir de aquí **ninguna** asignación de Rust (incluidos los nodos del
@@ -35,7 +37,7 @@ static GLOBAL: alloc::MmapAllocator = alloc::MmapAllocator::new();
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.
-pub const BOX64_RUST_ABI_VERSION: u32 = 5;
+pub const BOX64_RUST_ABI_VERSION: u32 = 6;
 
 /// Human-readable version string, without a trailing NUL.
 const VERSION: &[u8] = b"box64_rust_core 0.1.0";
@@ -124,11 +126,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_version_is_five() {
+    fn abi_version_is_six() {
         // 1: Fase 1 (version + parse_bool). 2: Fase 2.1 (Box64EnvConfig).
         // 3: Fase 3.1 (Box64ProtMap). 4: Fase 3.2 (RangeMap genérico +
         // Box64AllMemMap). 5: Fase 3.5 (U64Map, DbSizesMap, blocks storage).
-        assert_eq!(box64_rust_core_abi_version(), 5);
+        // 6: Fase 4.1 (parser ELF64 zero-copy + huella de carga).
+        assert_eq!(box64_rust_core_abi_version(), 6);
     }
 
     #[test]

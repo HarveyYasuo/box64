@@ -9,6 +9,9 @@
 #include "debug.h"
 #include "elfload_dump.h"
 #include "elfloader_private.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 
 #ifndef PN_XNUM 
 #define PN_XNUM (0xffff)
@@ -132,6 +135,17 @@ elfheader_t* ParseElfHeader64(FILE* f, const char* name, int exec)
         printf_log(level, "Cannot read ELF Header\n");
         return NULL;
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 4.1 (Rust): validación zero-copy de la cabecera (mismo criterio
+    // que los checks detallados de abajo, que quedan como log/fallback).
+    {
+        int rc = box64_rust_elf_validate_header((const uint8_t*)&header, sizeof(header), exec);
+        if(rc != 0) {
+            printf_log(LOG_INFO, "Not a valid ELF64 (Rust validator error %d)\n", rc);
+            return NULL;
+        }
+    }
+#endif
     if(memcmp(header.e_ident, ELFMAG, SELFMAG)!=0) {
         printf_log(LOG_INFO, "Not an ELF file (sign=%c%c%c%c)\n", header.e_ident[0], header.e_ident[1], header.e_ident[2], header.e_ident[3]);
         return NULL;

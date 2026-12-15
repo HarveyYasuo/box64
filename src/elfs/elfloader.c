@@ -40,6 +40,9 @@
 #include "cleanup.h"
 #include "globalsymbols.h"
 #include "elfhacks.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #ifdef DYNAREC
 #include "dynablock.h"
 #endif
@@ -179,6 +182,27 @@ int CalcLoadAddr(elfheader_t* head)
             }
         }
     else
+#ifdef BOX64_WITH_RUST_CORE
+        // Fase 4.1 (Rust): huella de carga calculada sobre los PHEntries ya
+        // cargados (lectura desalineada y acotada en el núcleo Rust). Los
+        // valores son los mismos que calculaba el bucle C de abajo.
+        {
+            Box64LoadFootprint fp;
+            int rc = box64_rust_elf_calc_footprint_from_phdrs((const void*)head->PHEntries._64, head->numPHEntries, box64_pagesize, &fp);
+            if(rc) {
+                printf_log(LOG_NONE, "Error: v/p Addr for Elf Load not set (Rust footprint error %d)\n", rc);
+                return 1;
+            }
+            head->memsz = fp.memsz;
+            head->align = fp.align;
+            head->stacksz = fp.stacksz;
+            head->stackalign = fp.stackalign;
+            head->tlsaddr = fp.tlsaddr;
+            head->tlssize = fp.tlssize;
+            head->tlsfilesize = fp.tlsfilesize;
+            head->tlsalign = fp.tlsalign;
+        }
+#else
         for (size_t i=0; i<head->numPHEntries; ++i) {
             if(head->PHEntries._64[i].p_type == PT_LOAD) {
                 uintptr_t phend = head->PHEntries._64[i].p_vaddr - head->vaddr + head->PHEntries._64[i].p_memsz;
@@ -204,6 +228,7 @@ int CalcLoadAddr(elfheader_t* head)
                         head->tlssize++;
             }
         }
+#endif
     printf_log(LOG_DEBUG, "Elf Addr(v/p)=%p/%p Memsize=0x%zx (align=0x%zx)\n", (void*)head->vaddr, head->memsz, head->align);
     printf_log(LOG_DEBUG, "Elf Stack Memsize=%zu (align=%zu)\n", head->stacksz, head->stackalign);
     printf_log(LOG_DEBUG, "Elf TLS Memsize=%zu (align=%zu)\n", head->tlssize, head->tlsalign);

@@ -44,7 +44,14 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   con crecimiento exponencial (fuera el `realloc` de +8; `_Static_assert`
   de layout). Constantes de `alloc.rs` auditadas (UAPI genéricas tipadas,
   números de syscall por `cfg`). **Subsistema de memoria cerrado.**
-- [ ] **Fase 4** — Intérprete x86_64 (`#[repr(C)] x64emu_t`, match de opcodes).
+- [x] **Fase 4.1** — Parser ELF64 zero-copy (`src/elf.rs`, ABI 6):
+  validación de cabecera enchufada en `ParseElfHeader64` y huella de carga
+  (`CalcLoadAddr`, rama 64 bits) calculada en Rust desde los `PHEntries`.
+  Lecturas por offsets con `from_ne_bytes` (sin asumir alineación ni
+  transmutar referencias), todo acotado: corrupciones y truncados no
+  panican (tests byte a byte). Las tablas `calloc`+`fread` y la
+  relocalización siguen en C (Fase 4.2).
+- [ ] **Fase 4.2** — Relocalización y tablas zero-copy (`elfloader.c`).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
@@ -137,6 +144,13 @@ estrés interleaved: CPU user plain 0,08/0,15/0,17 s vs Rust
 todas las muestras); RSS máx plain 118 128 / 119 812 KiB vs Rust
 113 312 / 104 844 KiB (solapados). Binario: 65 928 304 B (plain:
 64 066 632 B). Cross-compile aarch64 limpio.
+
+**Fase 4.1 (ELF):** `ctest` 60/60 en ambas builds. Paridad observable
+ejecutando `/usr/bin/true` con `BOX64_LOG=2`: `Memsize=0x1000` idéntico en
+plain y Rust. Ojo: el campo `align=` de ese mensaje difiere entre builds
+(0x0 vs 0xd) porque el `printf_log` upstream tiene un argumento de menos
+y lee basura de varargs en ambas — no es el valor calculado (que en Rust
+se asigna desde la huella `fp.align` con la misma lógica de siempre).
 
 ## Compilar
 

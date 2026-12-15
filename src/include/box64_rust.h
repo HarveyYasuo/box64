@@ -11,7 +11,78 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 5
+#define BOX64_RUST_ABI_VERSION 6
+
+#define ELFCLASS64 2
+
+#define ELFDATA2LSB 1
+
+#define EV_CURRENT 1
+
+#define ELFOSABI_NONE 0
+
+#define ELFOSABI_SYSV 0
+
+#define ELFOSABI_LINUX 3
+
+#define ET_EXEC 2
+
+#define ET_DYN 3
+
+#define EM_X86_64 62
+
+#define PT_LOAD 1
+
+#define PT_TLS 7
+
+#define PT_GNU_STACK 1685382481
+
+#define PN_XNUM 65535
+
+#define SHN_UNDEF 0
+
+#define SHN_XINDEX 65535
+
+/**
+ * Códigos de error del parser (0 = ok, negativos = causa).
+ */
+#define ELF_OK 0
+
+#define ELF_ERR_NULL -1
+
+#define ELF_ERR_TOO_SMALL -2
+
+#define ELF_ERR_MAGIC -3
+
+#define ELF_ERR_CLASS -4
+
+#define ELF_ERR_DATA -5
+
+#define ELF_ERR_VERSION -6
+
+#define ELF_ERR_OSABI -7
+
+#define ELF_ERR_TYPE -8
+
+#define ELF_ERR_MACHINE -9
+
+#define ELF_ERR_ENTRY -10
+
+#define ELF_ERR_PHENTSIZE -11
+
+#define ELF_ERR_SHENTSIZE -12
+
+#define ELF_ERR_BOUNDS -13
+
+#define ELF_ERR_NO_LOAD -14
+
+#define EHDR_SIZE 64
+
+#define PHDR_SIZE 56
+
+#define SHDR_SIZE 64
+
+#define SYM_SIZE 24
 
 /**
  * Handle para `mapallmem` (flags `mem_flag_t` por rango).
@@ -263,6 +334,23 @@ typedef struct Box64BlockEntry {
      */
     uint8_t _pad[2];
 } Box64BlockEntry;
+
+/**
+ * Huella de carga estilo `CalcLoadAddr` (rama 64 bits).
+ */
+typedef struct Box64LoadFootprint {
+    uint64_t vaddr;
+    uint64_t memsz;
+    uint64_t align;
+    uint64_t stacksz;
+    uint64_t stackalign;
+    uint64_t tlsaddr;
+    uint64_t tlssize;
+    uint64_t tlsfilesize;
+    uint64_t tlsalign;
+} Box64LoadFootprint;
+
+#define ELF_MAGIC { 127, 69, 76, 70, }
 
 /**
  * Returns the ABI version of the Rust core (see `BOX64_RUST_ABI_VERSION`).
@@ -575,3 +663,48 @@ void box64_rust_blocks_free(void);
  * Capacidad actual (solo para tests/depuración).
  */
 uintptr_t box64_rust_blocks_capacity(void);
+
+/**
+ * Valida una cabecera ELF64 en `ptr[..len]`. 0 = ok, negativo = causa.
+ *
+ * # Safety (C side)
+ * `ptr` debe apuntar a `len` bytes legibles (o ser nulo).
+ */
+int box64_rust_elf_validate_header(const uint8_t *ptr, uintptr_t len, int exec);
+
+/**
+ * Huella de carga desde un arreglo de `Elf64_Phdr` ya cargado por C
+ * (lectura desalineada por entrada; `count` phdrs de 56 B).
+ *
+ * # Safety (C side)
+ * `phdrs` debe apuntar a `count` entradas válidas; `out` válido o nulo.
+ */
+int box64_rust_elf_calc_footprint_from_phdrs(const void *phdrs,
+                                             uint64_t count,
+                                             uint64_t page_size,
+                                             struct Box64LoadFootprint *out);
+
+/**
+ * Huella de carga parseando los program headers de un buffer de fichero
+ * completo (zero-copy, con validación de límites en cada acceso).
+ *
+ * # Safety (C side)
+ * `data` debe apuntar a `len` bytes legibles (o ser nulo); `out` válido o nulo.
+ */
+int box64_rust_elf_calc_footprint(const uint8_t *data,
+                                  uintptr_t len,
+                                  uint64_t page_size,
+                                  struct Box64LoadFootprint *out);
+
+/**
+ * Nombre de sección zero-copy: devuelve puntero/longitud dentro del
+ * buffer del fichero (sin malloc). 0 = ok.
+ *
+ * # Safety (C side)
+ * `data` válido con `len` bytes; `out_ptr`/`out_len` válidos o nulos.
+ */
+int box64_rust_elf_section_name(const uint8_t *data,
+                                uintptr_t len,
+                                uint32_t sh_name,
+                                const uint8_t **out_ptr,
+                                uintptr_t *out_len);
