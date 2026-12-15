@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 14
+#define BOX64_RUST_ABI_VERSION 15
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -326,6 +326,22 @@
 #define BOX64_SSE2_OP_AESIMC 132
 
 #define BOX64_SSE2_OP_AESKEYGENASSIST 133
+
+#define BOX64_ARM64_ALU_ADD 0
+
+#define BOX64_ARM64_ALU_SUB 1
+
+#define BOX64_ARM64_ALU_AND 2
+
+#define BOX64_ARM64_ALU_OR 3
+
+#define BOX64_ARM64_ALU_XOR 4
+
+#define BOX64_ARM64_ALU_SHL 5
+
+#define BOX64_ARM64_ALU_SHR 6
+
+#define BOX64_ARM64_ALU_SAR 7
 
 /**
  * Handle para `mapallmem` (flags `mem_flag_t` por rango).
@@ -1307,6 +1323,23 @@ uint32_t box64_rust_sse2_cvt_ps2dq(uint8_t *dest, const uint8_t *src, uint32_t r
  * `dest` 16 B escribibles; `src` 16 B legibles; nulos = no-op (devuelve 0).
  */
 uint32_t box64_rust_sse2_cvt_pd2dq(uint8_t *dest, const uint8_t *src);
+
+/**
+ * FFI del planificador: 0 ok (palabras+cuenta escritos), -1 error
+ * (salidas intactas).
+ *
+ * # Safety (C side)
+ * `out_words` con capacidad para 6 u32; `out_n` válido o nulo.
+ */
+int box64_rust_arm64_alu_imm_seq(uint32_t op,
+                                 int is64,
+                                 int setflags,
+                                 uint8_t dst,
+                                 uint8_t src,
+                                 uint8_t scratch,
+                                 int64_t imm,
+                                 uint32_t *out_words,
+                                 uint32_t *out_n);
 
 /**
  * Codifica B/BL: 0 ok, -1 error (rango/alineación, `*out` intacto).

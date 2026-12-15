@@ -541,6 +541,173 @@ pub fn move64_sequence(val: u64, rd: u8) -> Res<([u32; 4], usize)> {
 }
 
 // ---------------------------------------------------------------------------
+// Fase 8.2: planificador de secuencias ALU con inmediato
+// ---------------------------------------------------------------------------
+
+pub const BOX64_ARM64_ALU_ADD: u32 = 0;
+pub const BOX64_ARM64_ALU_SUB: u32 = 1;
+pub const BOX64_ARM64_ALU_AND: u32 = 2;
+pub const BOX64_ARM64_ALU_OR: u32 = 3;
+pub const BOX64_ARM64_ALU_XOR: u32 = 4;
+pub const BOX64_ARM64_ALU_SHL: u32 = 5;
+pub const BOX64_ARM64_ALU_SHR: u32 = 6;
+pub const BOX64_ARM64_ALU_SAR: u32 = 7;
+
+/// Codificación UBFM/SBFM para shifts inmediatos (LSL/LSR/ASR alias).
+fn bfm_imm(sf: bool, opc: u32, immr: u32, imms: u32, rn: u8, rd: u8) -> Res<u32> {
+    let n = sf as u32;
+    Ok(((sf as u32) << 31)
+        | (opc << 29)
+        | (0b100110 << 23)
+        | n << 22
+        | (immr & 0x3f) << 16
+        | (imms & 0x3f) << 10
+        | reg(rn)? << 5
+        | reg(rd)?)
+}
+
+/// Planifica `op dst, src, imm` (o `op dst, src, imm` con flags si
+/// `setflags`) devolviendo las palabras exactas a emitir. Es la *única*
+/// fuente de la secuencia: pass0/2 cuentan estas palabras y pass3 las
+/// escribe, así que el conteo no puede divergir entre pasadas.
+///
+/// Decisiones (espejo de los `emit_*c` de C):
+/// - ADD/SUB: inmediato directo si `0 <= imm <= 0xfff`; si no, materializa
+///   en `scratch` (MOV64/MOV32) y opera por registro.
+/// - AND/ORR/EOR: una instrucción si el inmediato es bitmask válido
+///   (con `setflags` → ANDS/EOR no, solo AND tiene variante S aquí);
+///   XOR con inmediato todo-unos usa MVN; si no, materializa + registro.
+/// - SHL/SHR/SAR: una instrucción UBFM/SBFM (validando el conteo).
+pub fn alu_imm_seq(
+    op: u32,
+    is64: bool,
+    setflags: bool,
+    dst: u8,
+    src: u8,
+    scratch: u8,
+    imm: i64,
+) -> Res<([u32; 6], usize)> {
+    let sf = is64;
+    match op {
+        BOX64_ARM64_ALU_ADD | BOX64_ARM64_ALU_SUB => {
+            let sub = op == BOX64_ARM64_ALU_SUB;
+            if (0..=0xfff).contains(&imm) {
+                Ok(([addsub_imm(sf, sub, setflags, false, imm as u16, src, dst)?, 0, 0, 0, 0, 0], 1))
+            } else {
+                let mut words = [0u32; 6];
+                let (seq, n) = if is64 {
+                    move64_sequence(imm as u64, scratch)?
+                } else {
+                    let (w, n) = move32_sequence(imm as u32, scratch)?;
+                    ([w[0], w[1], 0, 0], n)
+                };
+                for (i, &w) in seq.iter().take(n).enumerate() {
+                    words[i] = w;
+                }
+                words[n] = addsub_reg(sf, sub, setflags, 0, scratch, 0, src, dst)?;
+                Ok((words, n + 1))
+            }
+        }
+        BOX64_ARM64_ALU_AND | BOX64_ARM64_ALU_OR | BOX64_ARM64_ALU_XOR => {
+            let opc: u32 = match op {
+                BOX64_ARM64_ALU_AND => 0b00,
+                BOX64_ARM64_ALU_OR => 0b01,
+                _ => 0b10,
+            };
+            let maskval: u64 = if is64 {
+                imm as u64
+            } else {
+                ((imm as u32 as u64) << 32) | imm as u32 as u64
+            };
+            let mask = convert_bitmask(maskval);
+            if mask != 0 {
+                let opc_eff = if op == BOX64_ARM64_ALU_AND && setflags { 0b11 } else { opc };
+                let n = ((mask >> 12) & 1) as u32;
+                let immr = (mask & 0x3f) as u32;
+                let imms = ((mask >> 6) & 0x3f) as u32;
+                let w = (sf as u32) << 31
+                    | opc_eff << 29
+                    | 0b100100 << 23
+                    | n << 22
+                    | immr << 16
+                    | imms << 10
+                    | reg(src)? << 5
+                    | reg(dst)?;
+                return Ok(([w, 0, 0, 0, 0, 0], 1));
+            }
+            if op == BOX64_ARM64_ALU_XOR
+                && ((is64 && imm == -1) || (!is64 && imm as u32 == 0xffff_ffff))
+            {
+                // MVN: ORN dst, XZR, src
+                return Ok(([logic_reg(sf, 0b01, 0, true, src, 0, 31, dst)?, 0, 0, 0, 0, 0], 1));
+            }
+            let mut words = [0u32; 6];
+            let (seq, n) = if is64 {
+                move64_sequence(imm as u64, scratch)?
+            } else {
+                let (w, n) = move32_sequence(imm as u32, scratch)?;
+                ([w[0], w[1], 0, 0], n)
+            };
+            for (i, &w) in seq.iter().enumerate() {
+                words[i] = w;
+            }
+            let opc_eff = if op == BOX64_ARM64_ALU_AND && setflags { 0b11 } else { opc };
+            words[n] = logic_reg(sf, opc_eff as u8, 0, false, scratch, 0, src, dst)?;
+            Ok((words, n + 1))
+        }
+        BOX64_ARM64_ALU_SHL | BOX64_ARM64_ALU_SHR | BOX64_ARM64_ALU_SAR => {
+            let bits: i64 = if is64 { 64 } else { 32 };
+            if imm < 0 || imm >= bits {
+                return Err(EmitError::BadShift);
+            }
+            let sh = imm as u32;
+            let w = match op {
+                BOX64_ARM64_ALU_SHL => bfm_imm(sf, 0b10, (bits as u32 - sh) % (bits as u32), (bits as u32 - 1 - sh), src, dst)?,
+                BOX64_ARM64_ALU_SHR => bfm_imm(sf, 0b10, sh, bits as u32 - 1, src, dst)?,
+                _ => bfm_imm(sf, 0b00, sh, bits as u32 - 1, src, dst)?,
+            };
+            Ok(([w, 0, 0, 0, 0, 0], 1))
+        }
+        _ => Err(EmitError::ImmOutOfRange),
+    }
+}
+
+/// FFI del planificador: 0 ok (palabras+cuenta escritos), -1 error
+/// (salidas intactas).
+///
+/// # Safety (C side)
+/// `out_words` con capacidad para 6 u32; `out_n` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_alu_imm_seq(
+    op: u32,
+    is64: c_int,
+    setflags: c_int,
+    dst: u8,
+    src: u8,
+    scratch: u8,
+    imm: i64,
+    out_words: *mut u32,
+    out_n: *mut u32,
+) -> c_int {
+    if out_words.is_null() {
+        return -1;
+    }
+    match alu_imm_seq(op, is64 != 0, setflags != 0, dst, src, scratch, imm) {
+        Ok((words, n)) => {
+            // SAFETY: capacidad garantizada por contrato (6 palabras).
+            unsafe {
+                core::ptr::copy_nonoverlapping(words.as_ptr(), out_words, n);
+                if !out_n.is_null() {
+                    *out_n = n as u32;
+                }
+            }
+            0
+        }
+        Err(_) => -1,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Parches de salto (campos imm de palabras ya emitidas)
 // ---------------------------------------------------------------------------
 
@@ -999,6 +1166,113 @@ mod tests {
         assert_eq!(convert_bitmask(0x3333_3333_3333_3333), 0x2E40);
         // No encodable: patrón no repetible
         assert_eq!(convert_bitmask(0x0123_4567_89AB_CDEF), 0);
+    }
+
+    #[test]
+    fn alu_imm_bordes() {
+        // ADD/SUB imm12 directo (incl. 0 y 0xfff): 1 palabra
+        for imm in [0i64, 1, 0xfff] {
+            let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_ADD, true, false, 0, 1, 2, imm).unwrap();
+            assert_eq!(n, 1);
+            assert_eq!(w[0], addsub_imm(true, false, false, false, imm as u16, 1, 0).unwrap());
+        }
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_ADD, true, false, 0, 1, 2, 0xfff).unwrap();
+        assert_eq!((n, w[0]), (1, 0x913F_FC20));
+        // SUB con flags: ADDS/SUBS por registro tras materializar
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SUB, true, true, 0, 1, 2, -1).unwrap();
+        assert_eq!(n, 2); // MOVN + SUBS(reg)
+        assert_eq!(w[0], movn(true, 0, 0, 2).unwrap());
+        assert_eq!(w[1], 0xEB02_0020);
+        // Fuera de imm12: ADD 0x1000 -> MOVZ + ADD(reg) = 2
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_ADD, true, false, 0, 1, 2, 0x1000).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(w[0], 0xD282_0002);
+        assert_eq!(w[1], addsub_reg(true, false, false, 0, 2, 0, 1, 0).unwrap());
+        // Constante 64 arbitraria: MOVZ+3*MOVK + ADD(reg) = 5
+        let (_, n) = alu_imm_seq(BOX64_ARM64_ALU_ADD, true, false, 0, 1, 2, 0x0123_4567_89AB_CDEFu64 as i64).unwrap();
+        assert_eq!(n, 5);
+        // 32 bits fuera de imm12: MOV32 (2 palabras) + ADDw(reg) = 3
+        let (_, n) = alu_imm_seq(BOX64_ARM64_ALU_ADD, false, false, 0, 1, 2, 0x1234_5678).unwrap();
+        assert_eq!(n, 3);
+    }
+
+    #[test]
+    fn alu_imm_logica() {
+        // Patrones repetidos 2/4/8/16 bits: 1 instrucción de bitmask
+        for (val, expect_and) in [
+            (0x5555_5555_5555_5555u64, 0x9200_F020u32),
+            (0x3333_3333_3333_3333u64, 0x9200_E420),
+            (0x0101_0101_0101_0101u64, 0x9200_C020),
+            (0x00FF_00FF_00FF_00FFu64, 0x9200_9C20),
+            (0x0000_FFFF_0000_FFFFu64, 0x9200_3C20),
+        ] {
+            let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_AND, true, false, 0, 1, 2, val as i64).unwrap();
+            assert_eq!((n, w[0]), (1, expect_and));
+            // Con flags: ANDS (opc=11)
+            let (w2, n2) = alu_imm_seq(BOX64_ARM64_ALU_AND, true, true, 0, 1, 2, val as i64).unwrap();
+            assert_eq!(n2, 1);
+            assert_eq!(w2[0], expect_and | (0b11 << 29));
+        }
+        // ORR de 32 bits con patrón repetido en ambas mitades
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_OR, false, false, 0, 1, 2, 0x5555_5555).unwrap();
+        assert_eq!((n, w[0]), (1, 0x3200_F020));
+        // 0 no es bitmask: materializa (MOVZ 0) + ORR(reg) = 2
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_OR, true, false, 0, 1, 2, 0).unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(w[0], 0xD280_0002);
+        assert_eq!(w[1], 0xAA02_0020);
+        // XOR todo-unos: MVN (1 palabra), en 64 y en 32 bits
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_XOR, true, false, 0, 1, 2, -1).unwrap();
+        assert_eq!((n, w[0]), (1, 0xAA21_03E0));
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_XOR, false, false, 0, 1, 2, 0xFFFF_FFFF).unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(w[0], logic_reg(false, 0b01, 0, true, 1, 0, 31, 0).unwrap());
+        // No encodable: MOV64 (4) + EOR(reg) = 5
+        let (_, n) = alu_imm_seq(BOX64_ARM64_ALU_XOR, true, false, 0, 1, 2, 0x0123_4567_89AB_CDEFu64 as i64).unwrap();
+        assert_eq!(n, 5);
+    }
+
+    #[test]
+    fn alu_imm_shifts_y_determinismo() {
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SHL, true, false, 0, 1, 2, 1).unwrap();
+        assert_eq!((n, w[0]), (1, 0xD37F_F820));
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SHL, false, false, 0, 1, 2, 31).unwrap();
+        assert_eq!((n, w[0]), (1, 0x5301_0020));
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SHR, true, false, 0, 1, 2, 63).unwrap();
+        assert_eq!((n, w[0]), (1, 0xD37F_FC20));
+        let (w, n) = alu_imm_seq(BOX64_ARM64_ALU_SAR, false, false, 0, 1, 2, 5).unwrap();
+        assert_eq!((n, w[0]), (1, 0x1305_7C20));
+        // Fuera de rango: error (en C se cae al macro original)
+        assert!(alu_imm_seq(BOX64_ARM64_ALU_SHL, true, false, 0, 1, 2, 64).is_err());
+        assert!(alu_imm_seq(BOX64_ARM64_ALU_SHL, false, false, 0, 1, 2, 32).is_err());
+        assert!(alu_imm_seq(BOX64_ARM64_ALU_SHR, true, false, 0, 1, 2, -1).is_err());
+        assert!(alu_imm_seq(99, true, false, 0, 1, 2, 0).is_err());
+        assert!(alu_imm_seq(BOX64_ARM64_ALU_ADD, true, false, 0, 1, 32, 0x1000).is_err());
+        // Determinismo pass0/pass2 vs pass3: misma llamada, misma (seq, n)
+        for (op, is64, imm) in [
+            (BOX64_ARM64_ALU_ADD, true, 0x1000i64),
+            (BOX64_ARM64_ALU_AND, true, 0x5555_5555_5555_5555u64 as i64),
+            (BOX64_ARM64_ALU_XOR, false, -1),
+            (BOX64_ARM64_ALU_SHL, true, 17),
+        ] {
+            let a = alu_imm_seq(op, is64, true, 0, 1, 2, imm).unwrap();
+            let b = alu_imm_seq(op, is64, true, 0, 1, 2, imm).unwrap();
+            assert_eq!(a, b);
+        }
+        // FFI: escribe exactamente n palabras y devuelve 0
+        let mut words = [0xDEAD_BEEFu32; 6];
+        let mut n = 0u32;
+        let rc = unsafe {
+            box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_OR, 1, 0, 0, 1, 2, 0, words.as_mut_ptr(), &mut n)
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(n, 2);
+        assert_eq!(words[0], 0xD280_0002);
+        assert_eq!(words[2], 0xDEAD_BEEF); // intacta más allá de n
+        let rc = unsafe {
+            box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SHL, 0, 0, 0, 1, 2, 32, words.as_mut_ptr(), &mut n)
+        };
+        assert_eq!(rc, -1);
     }
 
     #[test]

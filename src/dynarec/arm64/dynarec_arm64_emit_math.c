@@ -19,6 +19,9 @@
 #include "dynarec_arm64_private.h"
 #include "dynarec_arm64_functions.h"
 #include "../dynarec_helper.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 
 // emit ADD32 instruction, from s1, s2, store result in s1 using s3 and s4 as scratch
 void emit_add32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3, int s4)
@@ -84,6 +87,17 @@ void emit_add32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
     MAYUSE(s5);
     if((s1==xRSP) && (BOX64DRENV(dynarec_safeflags)<2) && (!dyn->insts || (dyn->insts[ninst].x64.gen_flags==X_PEND) || (!BOX64ENV(dynarec_df) && (dyn->insts[ninst].x64.gen_flags==X_ALL)))) {
         // special case when doing math on ESP and only PEND is needed: ignoring it!
+#ifdef BOX64_WITH_RUST_CORE
+        // Fase 8.2 (Rust): imm12 directo o materializar+reg, planificado en Rust.
+        {
+            uint32_t words[6];
+            uint32_t n = 0;
+            if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_ADD, rex.w, 0, s1, s1, s3, c, words, &n)==0) {
+                for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+                return;
+            }
+        }
+#endif
         if(c>=0 && c<0x1000) {
             ADDxw_U12(s1, s1, c);
         } else {
@@ -224,6 +238,17 @@ void emit_sub32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
     MAYUSE(s5);
     if(s1==xRSP && (BOX64DRENV(dynarec_safeflags)<2) && (!dyn->insts || (dyn->insts[ninst].x64.gen_flags==X_PEND) || (!BOX64ENV(dynarec_df) && (dyn->insts[ninst].x64.gen_flags==X_ALL)))) {
         // special case when doing math on RSP and only PEND is needed: ignoring it!
+#ifdef BOX64_WITH_RUST_CORE
+        // Fase 8.2 (Rust): ver emit_add32c (scratch s5 en SUB).
+        {
+            uint32_t words[6];
+            uint32_t n = 0;
+            if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SUB, rex.w, 0, s1, s1, s5, c, words, &n)==0) {
+                for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+                return;
+            }
+        }
+#endif
         if(c>=0 && c<0x1000) {
             SUBxw_U12(s1, s1, c);
         } else {

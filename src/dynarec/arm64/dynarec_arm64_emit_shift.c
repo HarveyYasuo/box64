@@ -19,6 +19,9 @@
 #include "dynarec_arm64_private.h"
 #include "dynarec_arm64_functions.h"
 #include "../dynarec_helper.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 
 // emit SHL32 instruction, from s1 , shift s2, store result in s1 using s3 and s4 as scratch. s3 can be same as s2. s2 must be non-0
 void emit_shl32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3, int s4)
@@ -116,7 +119,21 @@ void emit_shl32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, uint32_t c, i
             BFIxw(xFlags, s3, F_CF, 1);
         }
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.2 (Rust): palabra UBFM de LSL calculada en Rust (misma en
+    // todas las pasadas vía EMIT); si c no cabe, cae al macro C.
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SHL, rex.w, 0, s1, s1, s3, c, words, &n)==0) {
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+        } else {
+            LSLxw(s1, s1, c);
+        }
+    }
+#else
     LSLxw(s1, s1, c);
+#endif
 
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
@@ -242,7 +259,20 @@ void emit_shr32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, uint32_t c, i
         LSRxw(s4, s1, rex.w?63:31);
         BFIw(xFlags, s4, F_OF, 1);
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.2 (Rust): ver emit_shl32c (LSR).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SHR, rex.w, 0, s1, s1, s3, c, words, &n)==0) {
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+        } else {
+            LSRxw(s1, s1, c);
+        }
+    }
+#else
     LSRxw(s1, s1, c);
+#endif
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
@@ -347,7 +377,20 @@ void emit_sar32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, uint32_t c, i
         ASRxw(s3, s1, c-1);
         BFIw(xFlags, s3, 0, 1);
     }
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.2 (Rust): ver emit_shl32c (ASR).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_SAR, rex.w, 0, s1, s1, s3, c, words, &n)==0) {
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+        } else {
+            ASRxw(s1, s1, c);
+        }
+    }
+#else
     ASRxw(s1, s1, c);
+#endif
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
     }

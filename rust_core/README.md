@@ -138,7 +138,7 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   sintético x86_64 completado. Bug cazado por el enlazador cruzado:
   llamadas `inc/dec` a secas en `dynablock.c` heredadas de un regex de la
   Fase 5.2 (en x86_64 ese fichero ni se compila).
-- [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
+- [x] **Fase 8.2** — Planificador ALU-inmediato del emisor ARM64\n  (`alu_imm_seq`, ABI 15): ADD/SUB imm12 o materializar+reg, AND/ORR/EOR\n  por bitmask (MVN para XOR todo-unos) o materializar+reg, SHL/SHR/SAR\n  por UBFM/SBFM. Cableado tras `BOX64_WITH_RUST_CORE` en el núcleo de\n  `emit_or32c/xor32c/and32c` (SET_DF y postlude de flags siguen en C;\n  AND usa setflags solo si `IFX(X_ZF|X_SF|X_CF|X_OF)`), en el caso\n  especial RSP de `emit_add32c/sub32c`, y en la palabra de shift de\n  `emit_shl32c/shr32c/sar32c`. La misma función pura genera la secuencia\n  en pass0/2 (cuenta) y pass3 (escribe vía `EMIT(word)`): imposible que\n  el conteo diverja entre pasadas. Verificado bajo QEMU ARM64 con\n  `BOX64_DYNAREC=1`: test01–09, 11–15, 18–20 y test38 byte-idénticos a\n  x86_64 plain; test10 vacío/rc255 en ambos; test16/test17 difieren solo\n  en líneas FP con NaN/overflow (saturación FCVTZS y signo de QNaN en\n  las rutas FP de C, no tocadas — el intérprete ARM sí es byte-idéntico\n  a x86); `stress_mmap` OK. `ctest` 60/60 en ambas builds y modos.\n- [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
 ## Baseline Fase 0 (2026-12-14, host x86_64, `sleep 5` bajo Box64)

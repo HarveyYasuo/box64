@@ -19,6 +19,9 @@
 #include "dynarec_arm64_private.h"
 #include "dynarec_arm64_functions.h"
 #include "../dynarec_helper.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 
 // emit OR32 instruction, from s1, s2, store result in s1 using s3 and s4 as scratch
 void emit_or32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3, int s4)
@@ -72,6 +75,21 @@ void emit_or32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3,
 // emit OR32 instruction, from s1 , constant c, store result in s1 using s3 and s4 as scratch
 void emit_or32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int s3, int s4)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.2 (Rust): núcleo (bitmask o materializar+reg) planificado en
+    // Rust; SET_DF y el postlude de flags siguen en C, igual que en la vía
+    // materializada original (emit_or32). La misma función pura calcula
+    // la secuencia en pass0/2 (cuenta) y pass3 (escribe vía EMIT).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_OR, rex.w, 0, s1, s1, s3, c, words, &n)==0) {
+            IFX(X_PEND) { SET_DF(s4, rex.w?d_or64:d_or32); } else { SET_DFNONE(); }
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+            goto rust_logic_done;
+        }
+    }
+#endif
     int mask = convert_bitmask_xw(c);
     if(!mask) {
         MOV64xw(s3, c);
@@ -84,6 +102,9 @@ void emit_or32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int
         SET_DFNONE();
     }
     ORRxw_mask(s1, s1, (mask>>12)&1, mask&0x3F, (mask>>6)&0x3F);
+#ifdef BOX64_WITH_RUST_CORE
+    rust_logic_done:
+#endif
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
@@ -175,6 +196,18 @@ void emit_xor32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3
 // emit XOR32 instruction, from s1 , constant c, store result in s1 using s3 and s4 as scratch
 void emit_xor32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int s3, int s4)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.2 (Rust): ver emit_or32c (incl. caso MVN todo-unos).
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_XOR, rex.w, 0, s1, s1, s3, c, words, &n)==0) {
+            IFX(X_PEND) { SET_DF(s4, rex.w?d_xor64:d_xor32); } else { SET_DFNONE(); }
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+            goto rust_logic_done;
+        }
+    }
+#endif
     int mask = convert_bitmask_xw(c);
     if(!mask && !((!rex.w && c==0xffffffffLL) || (rex.w && c==0xffffffffffffffffLL))) {
         MOV64xw(s3, c);
@@ -191,6 +224,9 @@ void emit_xor32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
     } else {
         EORxw_mask(s1, s1, (mask>>12)&1, mask&0x3F, (mask>>6)&0x3F);
     }
+#ifdef BOX64_WITH_RUST_CORE
+    rust_logic_done:
+#endif
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
@@ -280,6 +316,21 @@ void emit_and32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3
 // emit AND32 instruction, from s1 , constant c, store result in s1 using s3 and s4 as scratch
 void emit_and32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int s3, int s4)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 8.2 (Rust): ver emit_or32c. AND es la única con variante S:
+    // setflags replica exactamente IFX(X_ZF|X_SF|X_CF|X_OF) de C.
+    {
+        uint32_t words[6];
+        uint32_t n = 0;
+        int setf = 0;
+        IFX(X_ZF|X_SF|X_CF|X_OF) setf = 1;
+        if(box64_rust_arm64_alu_imm_seq(BOX64_ARM64_ALU_AND, rex.w, setf, s1, s1, s3, c, words, &n)==0) {
+            IFX(X_PEND) { SET_DF(s4, rex.w?d_and64:d_and32); } else { SET_DFNONE(); }
+            for(uint32_t i=0; i<n; ++i) EMIT(words[i]);
+            goto rust_logic_done;
+        }
+    }
+#endif
     int mask = convert_bitmask_xw(c);
     if(!mask) {
         MOV64xw(s3, c);
@@ -296,6 +347,9 @@ void emit_and32c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, in
     } else {
         ANDxw_mask(s1, s1, (mask>>12)&1, mask&0x3F, (mask>>6)&0x3F);
     }
+#ifdef BOX64_WITH_RUST_CORE
+    rust_logic_done:
+#endif
     IFX(X_PEND) {
         STRxw_U12(s1, xEmu, offsetof(x64emu_t, res));
     }
