@@ -21,8 +21,15 @@ pub mod env;
 /// Fase 3.1: mapa de intervalos de protecciones (`memprot`).
 pub mod protmap;
 /// Fase 3.3: asignador privado vía mmap directo (preparatorio).
-/// Todavía NO registrado como `#[global_allocator]`.
 pub mod alloc;
+
+/// Fase 3.4: el `MmapAllocator` pasa a ser el asignador global del crate.
+/// A partir de aquí **ninguna** asignación de Rust (incluidos los nodos del
+/// `BTreeMap` de `RangeMap`) pasa por el `malloc` interceptado de Box64:
+/// usa `mmap` directo. Eso elimina la clase de deadlocks por reentrada de
+/// la Fase 3.2 en origen, en vez de defenderse en cada estructura.
+#[global_allocator]
+static GLOBAL: alloc::MmapAllocator = alloc::MmapAllocator::new();
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.

@@ -26,11 +26,6 @@
  */
 typedef struct Box64AllMemMap Box64AllMemMap;
 
-/**
- * Mapa genérico de intervalos `[start, end) -> valor` sin solapes.
- * Dos intervalos adyacentes solo se fusionan si su valor es idéntico
- * (`val_left == val_right`), igual que `rb_set`.
- */
 typedef struct RangeMap_u32 RangeMap_u32;
 
 /**
@@ -407,7 +402,3 @@ int box64_rust_allmem_find_free_range(struct Box64AllMemMap *map,
                                       uint64_t size,
                                       uint64_t align_mask,
                                       uint64_t *out_result);
-
-extern void *mmap(void *addr, uintptr_t length, int prot, int flags, int fd, int64_t offset);
-
-extern int munmap(void *addr, uintptr_t length);

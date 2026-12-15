@@ -23,22 +23,129 @@
 use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-extern "C" {
-    fn mmap(
-        addr: *mut std::ffi::c_void,
-        length: usize,
-        prot: std::ffi::c_int,
-        flags: std::ffi::c_int,
-        fd: std::ffi::c_int,
-        offset: i64,
-    ) -> *mut std::ffi::c_void;
-    fn munmap(addr: *mut std::ffi::c_void, length: usize) -> std::ffi::c_int;
+const PROT_READ: u64 = 0x1;
+const PROT_WRITE: u64 = 0x2;
+const MAP_PRIVATE: u64 = 0x02;
+const MAP_ANONYMOUS: u64 = 0x20;
+
+/// `mmap`/`munmap` vía syscall *directa* (inline asm), a propósito NO a
+/// través de los símbolos de libc: dentro del proceso Box64, `mmap` es el
+/// wrapper de Box64 (`custommmap.c`), que rastrea protecciones con
+/// `setProtection` → `Box64ProtMap` → este mismo allocator. Llamarlo con
+/// el spinlock cogido era un autodeadlock (visto en gdb en la Fase 3.4).
+/// Devuelve -1 (estilo MAP_FAILED) en error.
+fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut ret: i64;
+        // SAFETY: syscall 9 = mmap(addr=NULL, len, PROT_READ|PROT_WRITE,
+        // MAP_PRIVATE|MAP_ANONYMOUS, fd=-1, offset=0).
+        unsafe {
+            core::arch::asm!(
+                "syscall",
+                inlateout("rax") 9i64 => ret,
+                in("rdi") 0usize,
+                in("rsi") length,
+                in("rdx") PROT_READ | PROT_WRITE,
+                in("r10") MAP_PRIVATE | MAP_ANONYMOUS,
+                in("r8") -1i64,
+                in("r9") 0i64,
+                out("rcx") _,
+                out("r11") _,
+            );
+        }
+        if (-4095..0).contains(&ret) {
+            (-1isize) as *mut std::ffi::c_void
+        } else {
+            ret as *mut std::ffi::c_void
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mut ret: i64;
+        // SAFETY: 222 = mmap en aarch64 (args x0..x5, svc 0).
+        unsafe {
+            core::arch::asm!(
+                "svc 0",
+                inlateout("x0") 0usize => ret,
+                in("x1") length,
+                in("x2") PROT_READ | PROT_WRITE,
+                in("x3") MAP_PRIVATE | MAP_ANONYMOUS,
+                in("x4") -1i64,
+                in("x5") 0i64,
+                in("x8") 222i64,
+            );
+        }
+        if (-4095..0).contains(&ret) {
+            (-1isize) as *mut std::ffi::c_void
+        } else {
+            ret as *mut std::ffi::c_void
+        }
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        extern "C" {
+            fn mmap(
+                addr: *mut std::ffi::c_void,
+                length: usize,
+                prot: std::ffi::c_int,
+                flags: std::ffi::c_int,
+                fd: std::ffi::c_int,
+                offset: i64,
+            ) -> *mut std::ffi::c_void;
+        }
+        // SAFETY: fallback fuera de x86_64/aarch64 (solo desarrollo).
+        unsafe {
+            mmap(
+                std::ptr::null_mut(),
+                length,
+                (PROT_READ | PROT_WRITE) as std::ffi::c_int,
+                (MAP_PRIVATE | MAP_ANONYMOUS) as std::ffi::c_int,
+                -1,
+                0,
+            )
+        }
+    }
 }
 
-const PROT_READ: std::ffi::c_int = 0x1;
-const PROT_WRITE: std::ffi::c_int = 0x2;
-const MAP_PRIVATE: std::ffi::c_int = 0x02;
-const MAP_ANONYMOUS: std::ffi::c_int = 0x20;
+fn syscall_munmap(addr: *mut std::ffi::c_void, length: usize) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let mut ret: i64;
+        // SAFETY: syscall 11 = munmap.
+        core::arch::asm!(
+            "syscall",
+            inlateout("rax") 11i64 => ret,
+            in("rdi") addr,
+            in("rsi") length,
+            out("rcx") _,
+            out("r11") _,
+        );
+        let _ = ret;
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let mut ret: i64;
+        // SAFETY: 215 = munmap en aarch64.
+        core::arch::asm!(
+            "svc 0",
+            inlateout("x0") addr as usize => ret,
+            in("x1") length,
+            in("x8") 215i64,
+        );
+        let _ = ret;
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        extern "C" {
+            fn munmap(addr: *mut std::ffi::c_void, length: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: fallback fuera de x86_64/aarch64 (solo desarrollo).
+        unsafe {
+            munmap(addr, length);
+        }
+    }
+}
 
 /// Tamaño de cada arena reservada con un `mmap`.
 const CHUNK_SIZE: usize = 1 << 20;
@@ -102,6 +209,18 @@ impl MmapAllocator {
         unsafe { &mut *self.state.get() }
     }
 
+    /// Tamaño redondeado del mapping dedicado para `layout` (path grande):
+    /// payload + alineación extra + 8 B de header con el puntero base.
+    /// Determinista desde `layout` para poder hacer `munmap` al liberar.
+    fn large_round(layout: Layout) -> Option<usize> {
+        let need = layout
+            .size()
+            .checked_add(layout.align())?
+            .checked_add(8)?;
+        need.checked_add(LARGE_ROUND - 1)
+            .map(|n| n / LARGE_ROUND * LARGE_ROUND)
+    }
+
     fn carve(&self, class: usize) -> usize {
         let size = class_size(class);
         let st = self.state();
@@ -122,16 +241,7 @@ impl MmapAllocator {
 
     fn reserve_chunk(&self, st: &mut State) {
         // SAFETY: mmap directo, sin pasar por el malloc interceptado.
-        let ptr = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                CHUNK_SIZE,
-                PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_ANONYMOUS,
-                -1,
-                0,
-            )
-        };
+        let ptr = syscall_mmap(CHUNK_SIZE);
         if ptr as isize == -1 {
             // Sin arena: marcamos chunk agotado; carve devolverá 0 (fallo).
             st.chunk_ptr = 0;
@@ -173,27 +283,25 @@ unsafe impl GlobalAlloc for MmapAllocator {
             let ptr = self.carve(class);
             return ptr as *mut u8;
         }
-        // Ruta grande: un mmap dedicado por asignación.
-        let rounded = layout
-            .size()
-            .max(layout.align())
-            .next_multiple_of(LARGE_ROUND);
-        // SAFETY: mmap directo, sin malloc interceptado.
-        let ptr = unsafe {
-            mmap(
-                std::ptr::null_mut(),
-                rounded,
-                PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_ANONYMOUS,
-                -1,
-                0,
-            )
+        // Ruta grande: un mmap dedicado por asignación, con header de 8 B
+        // (puntero base) inmediatamente antes del bloque alineado. Así
+        // soportamos cualquier alineación (32/64 B de SIMD o nodos,
+        // 4096/65536 de páginas) aunque el kernel solo garantice su página.
+        let rounded = match Self::large_round(layout) {
+            Some(r) => r,
+            None => return std::ptr::null_mut(),
         };
-        if ptr as isize == -1 {
-            std::ptr::null_mut()
-        } else {
-            ptr as *mut u8
+        // SAFETY: mmap directo, sin malloc interceptado.
+        let base = syscall_mmap(rounded);
+        if base as isize == -1 {
+            return std::ptr::null_mut();
         }
+        let aligned = (base as usize + 8 + layout.align() - 1) & !(layout.align() - 1);
+        // SAFETY: caben `rounded` bytes desde `base`; el header está dentro.
+        unsafe {
+            *((aligned - 8) as *mut usize) = base as usize;
+        }
+        aligned as *mut u8
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -211,14 +319,14 @@ unsafe impl GlobalAlloc for MmapAllocator {
             st.free_heads[class] = ptr as usize;
             return;
         }
-        let rounded = layout
-            .size()
-            .max(layout.align())
-            .next_multiple_of(LARGE_ROUND);
-        // SAFETY: `ptr` vino de un mmap dedicado de este mismo tamaño.
-        unsafe {
-            munmap(ptr as *mut std::ffi::c_void, rounded);
-        }
+        let rounded = match Self::large_round(layout) {
+            Some(r) => r,
+            None => return,
+        };
+        // SAFETY: `ptr` vino de `alloc` (path grande): 8 B antes está la base.
+        let base = unsafe { *((ptr as usize - 8) as *const usize) };
+        // Mapping dedicado de exactamente `rounded` bytes (syscall directa).
+        syscall_munmap(base as *mut std::ffi::c_void, rounded);
     }
 }
 
@@ -252,6 +360,24 @@ mod tests {
             assert_eq!(huge as usize % 4096, 0);
             *huge.add((1 << 20) - 1) = 7;
             a.dealloc(huge, layout(1 << 20, 4096));
+        }
+    }
+
+    #[test]
+    fn alineaciones_arbitrarias() {
+        let a = MmapAllocator::new();
+        unsafe {
+            // Alineaciones tipo SIMD / nodos (32/64) y de página (4K/64K),
+            // tanto en la ruta pequeña como en la grande.
+            for (size, align) in [(24usize, 32usize), (100, 64), (4096, 4096), (128, 65536), (8192, 64)] {
+                let lay = layout(size, align);
+                let p = a.alloc(lay);
+                assert!(!p.is_null(), "size {size} align {align}");
+                assert_eq!(p as usize % align, 0, "sin alinear: size {size} align {align}");
+                std::ptr::write_bytes(p, 0x99, size);
+                assert_eq!(*p.add(size - 1), 0x99);
+                a.dealloc(p, lay);
+            }
         }
     }
 

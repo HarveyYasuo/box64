@@ -2,7 +2,7 @@
 //! Fase 3.1 — rastreador de protecciones de páginas (árbol `memprot`).
 //!
 //! Sustituye el rbtree C de rangos `[start, end) -> prot` por un mapa de
-//! intervalos plano sobre un `Vec` ordenado (ver nota en `RangeMap`). Invariante en todo momento: intervalos
+//! intervalos plano sobre un `BTreeMap` (ver nota en `RangeMap`). Invariante en todo momento: intervalos
 //! ordenados, sin solapes, y adyacentes con el mismo valor siempre
 //! fusionados en uno solo (misma semántica observable que `rb_set`).
 //!
@@ -19,13 +19,23 @@ use std::ffi::c_int;
 /// Mapa genérico de intervalos `[start, end) -> valor` sin solapes.
 /// Dos intervalos adyacentes solo se fusionan si su valor es idéntico
 /// (`val_left == val_right`), igual que `rb_set`.
+/// Entrada del mapa: fin del intervalo y su valor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RangeEntry<V> {
+    end: u64,
+    value: V,
+}
+
 pub struct RangeMap<V> {
-    /// Intervalos ordenados por start, sin solapes. Vec plano a propósito:
-    /// cero asignaciones por operación tras el crecimiento, y durante un
-    /// realloc el buffer viejo sigue válido para lecturas reentrantes (el
-    /// allocator de Box64 puede reentrar en `isGuestHeap` durante un
-    /// malloc/free de la std: con nodos BTree eso deadlockeaba, ver gdb).
-    ranges: Vec<(u64, u64, V)>,
+    /// Intervalos ordenados por start, sin solapes.
+    ///
+    /// Fase 3.4: de vuelta a `BTreeMap` (log n por operación tras el primer
+    /// crecimiento) porque la Fase 3.2 demostró que el problema no era el
+    /// árbol sino el allocator: los nodos se asignaban con el
+    /// `malloc` interceptado de Box64, que reentraba en este mismo mapa.
+    /// Con `MmapAllocator` como `#[global_allocator]` (mmap directo) esa
+    /// vía de reentrada ya no existe.
+    ranges: std::collections::BTreeMap<u64, RangeEntry<V>>,
 }
 
 /// Specialización usada por `memprot` (protecciones `u32`).
@@ -60,7 +70,9 @@ pub fn align_range(addr: u64, size: u64, page_size: u64) -> Option<(u64, u64)> {
 
 impl<V: Copy + Eq + Default> RangeMap<V> {
     pub fn new() -> Self {
-        RangeMap { ranges: Vec::new() }
+        RangeMap {
+            ranges: std::collections::BTreeMap::new(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -71,62 +83,66 @@ impl<V: Copy + Eq + Default> RangeMap<V> {
         self.ranges.is_empty()
     }
 
-    /// Primer índice cuyo start es >= `pos`.
-    fn lower_bound(&self, pos: u64) -> usize {
-        self.ranges.partition_point(|&(s, _, _)| s < pos)
-    }
-
     /// Garantiza que ningún intervalo cruce `pos` por dentro: si lo hace,
     /// lo parte en dos con el mismo valor.
     fn split_at(&mut self, pos: u64) {
         if pos == 0 {
             return;
         }
-        let idx = self.ranges.partition_point(|&(s, _, _)| s <= pos);
-        if idx == 0 {
-            return;
-        }
-        let (s, e, v) = self.ranges[idx - 1];
-        if s < pos && e > pos {
-            self.ranges[idx - 1].1 = pos;
-            self.ranges.insert(idx, (pos, e, v));
+        let split = match self.ranges.range_mut(..pos).next_back() {
+            Some((&start, entry)) if entry.end > pos => Some((start, entry.end, entry.value)),
+            _ => None,
+        };
+        if let Some((start, end, value)) = split {
+            if let Some(entry) = self.ranges.get_mut(&start) {
+                entry.end = pos;
+            }
+            self.ranges.insert(pos, RangeEntry { end, value });
         }
     }
 
     /// Sobrescribe `[start, end)` con `value` (como `rb_set`), partiendo
     /// vecinos y fusionando adyacentes solo si su valor es idéntico.
+    ///
+    /// Tras `split_at` en ambos bordes, ningún intervalo cruza la frontera,
+    /// así que el segmento central se extrae por rango con `extract_if`
+    /// (O(log n) + símbolos borrados) sin recorrer el mapa entero.
     pub fn set(&mut self, start: u64, end: u64, value: V) {
         if start >= end {
             return;
         }
         self.split_at(start);
         self.split_at(end);
-        let left = self.lower_bound(start);
-        let right = self.lower_bound(end);
-        self.ranges.drain(left..right);
+        let _ = self.ranges.extract_if(start..end, |_, _| true).count();
 
-        let mut merged_start = start;
-        let mut merged_end = end;
-        let next_merges = left < self.ranges.len()
-            && self.ranges[left].0 == end
-            && self.ranges[left].2 == value;
-        if next_merges {
-            merged_end = self.ranges[left].1;
+        // ¿Fusionar con el sucesor (empieza justo en `end` con mismo valor)?
+        let next_end = match self.ranges.get(&end) {
+            Some(entry) if entry.value == value => Some(entry.end),
+            _ => None,
+        };
+        if next_end.is_some() {
+            self.ranges.remove(&end);
         }
-        let prev_merges = left > 0
-            && self.ranges[left - 1].1 == start
-            && self.ranges[left - 1].2 == value;
-        if prev_merges {
-            merged_start = self.ranges[left - 1].0;
-            self.ranges[left - 1] = (merged_start, merged_end, value);
-            if next_merges {
-                self.ranges.remove(left);
+        let final_end = next_end.unwrap_or(end);
+
+        // ¿Fusionar con el predecesor (termina justo en `start`)?
+        let merge_prev = matches!(
+            self.ranges.range(..start).next_back(),
+            Some((_, entry)) if entry.end == start && entry.value == value
+        );
+        if merge_prev {
+            let (&prev_start, _) = self.ranges.range(..start).next_back().unwrap();
+            if let Some(entry) = self.ranges.get_mut(&prev_start) {
+                entry.end = final_end;
             }
         } else {
-            self.ranges.insert(left, (merged_start, merged_end, value));
-            if next_merges {
-                self.ranges.remove(left + 1);
-            }
+            self.ranges.insert(
+                start,
+                RangeEntry {
+                    end: final_end,
+                    value,
+                },
+            );
         }
     }
 
@@ -138,37 +154,28 @@ impl<V: Copy + Eq + Default> RangeMap<V> {
         }
         self.split_at(start);
         self.split_at(end);
-        let left = self.lower_bound(start);
-        let right = self.lower_bound(end);
-        self.ranges.drain(left..right);
+        let _ = self.ranges.extract_if(start..end, |_, _| true).count();
     }
 
     /// Valor del intervalo que contiene `addr`, o `V::default()`
     /// (como `rb_get`, que devuelve 0 si no hay contenedor).
     pub fn get(&self, addr: u64) -> V {
-        let idx = self.ranges.partition_point(|&(s, _, _)| s <= addr);
-        if idx > 0 {
-            let (_, e, v) = self.ranges[idx - 1];
-            if e > addr {
-                return v;
-            }
+        match self.ranges.range(..=addr).next_back() {
+            Some((_, entry)) if entry.end > addr => entry.value,
+            _ => V::default(),
         }
-        V::default()
     }
 
     /// Como `rb_get_end`: si `addr` está contenido, `(true, valor, fin)`;
     /// si no, `(false, default, siguiente_start)` o
     /// `(false, default, u64::MAX)` si no hay siguiente.
     pub fn get_end(&self, addr: u64) -> (bool, V, u64) {
-        let idx = self.ranges.partition_point(|&(s, _, _)| s <= addr);
-        if idx > 0 {
-            let (_, e, v) = self.ranges[idx - 1];
-            if e > addr {
-                return (true, v, e);
-            }
+        match self.ranges.range(..=addr).next_back() {
+            Some((_, entry)) if entry.end > addr => return (true, entry.value, entry.end),
+            _ => {}
         }
-        match self.ranges.get(idx) {
-            Some(&(s, _, _)) => (false, V::default(), s),
+        match self.ranges.range(addr..).next() {
+            Some((&start, _)) => (false, V::default(), start),
             None => (false, V::default(), u64::MAX),
         }
     }
@@ -176,7 +183,7 @@ impl<V: Copy + Eq + Default> RangeMap<V> {
     /// Start del intervalo más a la izquierda, o 0 si está vacío
     /// (como `rb_get_leftmost`).
     pub fn leftmost(&self) -> u64 {
-        self.ranges.first().map(|&(s, _, _)| s).unwrap_or(0)
+        self.ranges.first_key_value().map(|(&s, _)| s).unwrap_or(0)
     }
 
     /// Primer hueco libre de `size` bytes en `[start, upper)`, con la
@@ -194,7 +201,8 @@ impl<V: Copy + Eq + Default> RangeMap<V> {
             return None;
         }
         let mut cur = start;
-        for &(s, e, _) in self.ranges.iter() {
+        for (&s, entry) in self.ranges.iter() {
+            let e = entry.end;
             if e <= cur {
                 continue;
             }
@@ -757,7 +765,8 @@ mod tests {
         // Invariante: intervalos disjuntos y ordenados (lo garantiza el
         // BTreeMap por start; comprobamos que ninguno se solapa).
         let mut prev_end = 0;
-        for &(s, e, _) in m.ranges.iter() {
+        for (&s, entry) in m.ranges.iter() {
+            let e = entry.end;
             assert!(s >= prev_end && e > s, "solape en {:#x}-{:#x}", s, e);
             prev_end = e;
         }
@@ -899,7 +908,9 @@ mod tests {
                 // con el mismo valor son legítimos y no se fusionan).
                 let mut prev_end = 0u64;
                 let mut prev_value: Option<u32> = None;
-                for &(s, e, v) in m.ranges.iter() {
+                for (&s, entry) in m.ranges.iter() {
+                    let e = entry.end;
+                    let v = entry.value;
                     assert!(s >= prev_end && e > s, "solape en {s:#x}-{e:#x}");
                     assert!(
                         !(prev_end == s && prev_value == Some(v)),

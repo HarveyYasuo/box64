@@ -32,7 +32,13 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   enchufados al mismo `RangeMap` (no-ops de coste cero en hosts de 4K);
   `MmapAllocator` privado vía `mmap` directo listo y testeado (aún no es
   el `#[global_allocator]`).
-- [ ] **Fase 3.4+** — Resto de árboles (`rbt_dynmem`, `envmap`, `db_sizes`)
+- [x] **Fase 3.4** — `MmapAllocator` activado como `#[global_allocator]`
+  (con syscall `mmap`/`munmap` directa vía inline asm: el símbolo `mmap`
+  de libc dentro de Box64 es su wrapper de tracking y reentraba en el
+  allocator). `RangeMap` de vuelta a `BTreeMap` (split_at + extract_if
+  acotado). `opt-level = 3` en vez de `"z"`: medido, `"z"` costaba
+  0,21–0,23 s de CPU user frente a 0,16–0,18 s (≈ plain) con `3`.
+- [ ] **Fase 3.5+** — Resto de árboles (`rbt_dynmem`, `envmap`, `db_sizes`)
   y `p_blocks[]` con su `realloc` agresivo.
 - [ ] **Fase 4** — Intérprete x86_64 (`#[repr(C)] x64emu_t`, match de opcodes).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
@@ -107,6 +113,18 @@ CPU user plain 0,08 / 0,16 s frente a Rust 0,44 / 0,46 s — el coste del
 `Vec` plano con 20 000 intervalos sigue presente en esta carga sintética
 adversarial y es el trabajo pendiente conocido (allocator mmap + volver a
 una estructura con nodos sin pasar por el `malloc` interceptado).
+
+**Fase 3.4 (cierre):** ese trabajo pendiente quedó hecho — `MmapAllocator`
+es el `#[global_allocator]` y `RangeMap` volvió a `BTreeMap`. Dos sorpresas
+del camino, ambas con gdb de por medio: (1) el `mmap` de libc dentro de
+Box64 es su propio wrapper de tracking, así que el allocator usa la
+syscall directa por inline asm (x86_64 y aarch64); (2) `opt-level = "z"`
+costaba ~0,05 s de CPU user medidos — se queda en `3`. Medidas finales
+bajo el mismo estrés: `ctest` 60/60 en ambas builds (test38 incluido);
+CPU user plain 0,15–0,16 s vs Rust 0,16–0,18 s (paridad dentro del ruido;
+con `"z"` eran 0,21–0,23 s); RSS interleaved plain 113 260 / 116 828 KiB
+vs Rust 123 960 / 114 112 KiB (solapados); binario final 65 898 328 B
+(plain: 64 066 280 B).
 
 ## Compilar
 

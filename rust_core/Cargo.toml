@@ -10,13 +10,15 @@ description = "Rust core for Box64 (incremental migration, fase 1: FFI scaffoldi
 name = "box64_rust"
 crate-type = ["staticlib"]
 
-# Release profile tuned for a mobile FFI staticlib: size optimization,
-# whole-program (fat) LTO, single codegen unit and no unwinding across
-# the C ABI boundary (a panic in Rust aborts instead of unwinding into
-# C frames). The dev profile intentionally keeps panic = "unwind" so
-# `cargo test` works.
+# Release profile tuned for a mobile FFI staticlib: whole-program (fat)
+# LTO, single codegen unit and no unwinding across the C ABI boundary (a
+# panic in Rust aborts instead of unwinding into C frames). The dev
+# profile intentionally keeps panic = "unwind" so `cargo test` works.
+# NOTE (Fase 3.4): opt-level was "z" from Fase 3.1, but measured user CPU
+# under the stress test was 0.21-0.23s vs 0.16-0.18s (≈ plain C) with "3";
+# the size difference at final-binary scale is negligible, so "3" wins.
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = "fat"
 codegen-units = 1
 panic = "abort"
