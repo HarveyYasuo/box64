@@ -64,6 +64,14 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   `calloc`+`fread` iniciales de `ParseElfHeader64` se mantienen como paso
   transitorio (se liberan al redirigir); el ahorro es que las tablas ya
   no ocupan heap anónimo retenido, sino páginas de fichero descartables.
+- [x] **Fase 6.1** — Espejo prefijo `#[repr(C)]` de `x64emu_t` hasta `res`
+  (`Box64X64Emu`, declarado a mano en `src/include/box64emu_rust.h` por el
+  tamaño dependiente de `HAVE_LD80BITS` de `fpu_ld_t`) con
+  `_Static_assert` de `sizeof`/`offsetof` en C, y `UpdateFlags` (motor de
+  flags diferidas completo, casos 8/16/32/64 bits con ramas `cputype`)
+  portado a Rust ejecutando directamente sobre el `x64emu_t*` de C (ABI 9).
+  Verificado también con `BOX64_DYNAREC=0` (intérprete puro): `ctest`
+  60/60 en ambas builds y ambos modos.
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
