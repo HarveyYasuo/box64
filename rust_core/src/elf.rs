@@ -22,22 +22,22 @@ use core::ffi::{c_int, c_void};
 // Constantes ELF64 (UAPI genérica de Linux)
 // ---------------------------------------------------------------------------
 
-pub const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
-pub const ELFCLASS64: u8 = 2;
-pub const ELFDATA2LSB: u8 = 1;
-pub const EV_CURRENT: u32 = 1;
-pub const ELFOSABI_NONE: u8 = 0;
-pub const ELFOSABI_SYSV: u8 = 0;
-pub const ELFOSABI_LINUX: u8 = 3;
-pub const ET_EXEC: u16 = 2;
-pub const ET_DYN: u16 = 3;
-pub const EM_X86_64: u16 = 62;
-pub const PT_LOAD: u32 = 1;
-pub const PT_TLS: u32 = 7;
-pub const PT_GNU_STACK: u32 = 0x6474_e551;
-pub const PN_XNUM: u16 = 0xffff;
-pub const SHN_UNDEF: u16 = 0;
-pub const SHN_XINDEX: u16 = 0xffff;
+const ELF_MAGIC: [u8; 4] = [0x7f, b'E', b'L', b'F'];
+const ELFCLASS64: u8 = 2;
+const ELFDATA2LSB: u8 = 1;
+const EV_CURRENT: u32 = 1;
+const ELFOSABI_NONE: u8 = 0;
+const ELFOSABI_SYSV: u8 = 0;
+const ELFOSABI_LINUX: u8 = 3;
+const ET_EXEC: u16 = 2;
+const ET_DYN: u16 = 3;
+const EM_X86_64: u16 = 62;
+const PT_LOAD: u32 = 1;
+const PT_TLS: u32 = 7;
+const PT_GNU_STACK: u32 = 0x6474_e551;
+const PN_XNUM: u16 = 0xffff;
+const SHN_UNDEF: u16 = 0;
+const SHN_XINDEX: u16 = 0xffff;
 
 /// Códigos de error del parser (0 = ok, negativos = causa).
 pub const ELF_OK: c_int = 0;
@@ -554,6 +554,576 @@ pub unsafe extern "C" fn box64_rust_elf_section_name(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Fase 4.2: mapeo del fichero completo (solo lectura) y relocalizaciones
+// ---------------------------------------------------------------------------
+
+const DT_SYMTAB: i64 = 6;
+
+/// Syscalls directos para abrir/medir/cerrar sin pasar por los símbolos
+/// de libc (interceptados por Box64 dentro de su propio proceso).
+fn raw_openat(path: *const core::ffi::c_char) -> i64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut ret: i64;
+        // SAFETY: 257 = openat(AT_FDCWD=-100, path, O_RDONLY=0, 0).
+        unsafe {
+            core::arch::asm!(
+                "syscall",
+                inlateout("rax") 257i64 => ret,
+                in("rdi") -100i64,
+                in("rsi") path,
+                in("rdx") 0i64,
+                in("r10") 0i64,
+                out("rcx") _,
+                out("r11") _,
+            );
+        }
+        ret
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mut ret: i64;
+        // SAFETY: 56 = openat en aarch64.
+        unsafe {
+            core::arch::asm!(
+                "svc 0",
+                inlateout("x0") -100i64 => ret,
+                in("x1") path,
+                in("x2") 0i64,
+                in("x3") 0i64,
+                in("x8") 56i64,
+            );
+        }
+        ret
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        extern "C" {
+            fn open(path: *const core::ffi::c_char, flags: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: fallback solo desarrollo fuera de x86_64/aarch64.
+        unsafe { open(path, 0) as i64 }
+    }
+}
+
+fn raw_lseek(fd: i64, offset: i64, whence: i64) -> i64 {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let mut ret: i64;
+        // SAFETY: 8 = lseek.
+        unsafe {
+            core::arch::asm!(
+                "syscall",
+                inlateout("rax") 8i64 => ret,
+                in("rdi") fd,
+                in("rsi") offset,
+                in("rdx") whence,
+                out("rcx") _,
+                out("r11") _,
+            );
+        }
+        ret
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        let mut ret: i64;
+        // SAFETY: 62 = lseek en aarch64.
+        unsafe {
+            core::arch::asm!(
+                "svc 0",
+                inlateout("x0") fd => ret,
+                in("x1") offset,
+                in("x2") whence,
+                in("x8") 62i64,
+            );
+        }
+        ret
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        extern "C" {
+            fn lseek(fd: std::ffi::c_int, offset: i64, whence: std::ffi::c_int) -> i64;
+        }
+        // SAFETY: fallback solo desarrollo.
+        unsafe { lseek(fd as std::ffi::c_int, offset, whence as std::ffi::c_int) }
+    }
+}
+
+fn raw_close(fd: i64) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        let mut ret: i64;
+        // SAFETY: 3 = close.
+        core::arch::asm!(
+            "syscall",
+            inlateout("rax") 3i64 => ret,
+            in("rdi") fd,
+            out("rcx") _,
+            out("r11") _,
+        );
+        let _ = ret;
+    }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        let mut ret: i64;
+        // SAFETY: 57 = close en aarch64.
+        core::arch::asm!(
+            "svc 0",
+            inlateout("x0") fd => ret,
+            in("x8") 57i64,
+        );
+        let _ = ret;
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        extern "C" {
+            fn close(fd: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: fallback solo desarrollo.
+        unsafe {
+            close(fd as std::ffi::c_int);
+        }
+    }
+}
+
+/// Handle opaco de un ELF mapeado en solo lectura (`MAP_PRIVATE`).
+/// Las páginas se cargan bajo demanda y el kernel puede descartarlas
+/// limpiamente bajo presión de memoria: a diferencia de las copias
+/// `calloc` de C, no ocupan RSS anónimo permanente.
+pub struct Box64ElfFile {
+    ptr: *mut u8,
+    len: usize,
+}
+
+// SAFETY: el mapeo en solo lectura puede compartirse entre hilos para
+// lecturas; las escrituras no existen (PROT_READ).
+unsafe impl Sync for Box64ElfFile {}
+unsafe impl Send for Box64ElfFile {}
+
+impl Box64ElfFile {
+    /// Abre `path` (C string) y lo mapea entero. `None` si cualquier
+    /// paso falla (open/lseek/mmap) o el fichero está vacío.
+    fn open_path(path: *const core::ffi::c_char) -> Option<Self> {
+        if path.is_null() {
+            return None;
+        }
+        let fd = raw_openat(path);
+        if fd < 0 {
+            return None;
+        }
+        let size = raw_lseek(fd, 0, 2 /* SEEK_END */);
+        if size <= 0 {
+            raw_close(fd);
+            return None;
+        }
+        let ptr = crate::alloc::syscall_mmap(
+            size as usize,
+            0x1, // PROT_READ
+            0x02, // MAP_PRIVATE
+            fd,
+        );
+        if ptr as isize == -1 {
+            raw_close(fd);
+            return None;
+        }
+        raw_close(fd); // el mapeo mantiene viva la referencia al fichero
+        Some(Box64ElfFile {
+            ptr: ptr as *mut u8,
+            len: size as usize,
+        })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        // SAFETY: mapeo válido de `len` bytes mientras vive el handle.
+        unsafe { core::slice::from_raw_parts(self.ptr, self.len) }
+    }
+
+    pub fn file(&self) -> Elf64File<'_> {
+        Elf64File::new(self.bytes())
+    }
+
+    /// Puntero a `len` bytes en `offset` del mapeo, o nulo si fuera de rango.
+    pub fn slice_at(&self, offset: u64, len: u64) -> *const u8 {
+        let off = match usize::try_from(offset) {
+            Ok(o) => o,
+            Err(_) => return std::ptr::null(),
+        };
+        let l = match usize::try_from(len) {
+            Ok(l) => l,
+            Err(_) => return std::ptr::null(),
+        };
+        match self.bytes().get(off..off.checked_add(l).unwrap_or(usize::MAX)) {
+            Some(s) => s.as_ptr(),
+            None => std::ptr::null(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl Drop for Box64ElfFile {
+    fn drop(&mut self) {
+        crate::alloc::syscall_munmap(self.ptr as *mut c_void, self.len);
+    }
+}
+
+impl Elf64File<'_> {
+    /// Sección por nombre: `(ptr, len)` dentro del buffer, sin copiar.
+    pub fn find_section(&self, wanted: &[u8]) -> Result<Option<(*const u8, usize)>, c_int> {
+        let h = self.header(false)?;
+        let Some(tab) = self.shstrtab(&h)? else {
+            return Ok(None);
+        };
+        let count = self.shnum(&h)?;
+        for i in 0..count {
+            let sh = self.shdr_at(&h, i)?;
+            if sh.sh_type == 0 {
+                continue;
+            }
+            if string_at(tab, sh.sh_name as usize) == wanted {
+                let start = usize::try_from(sh.sh_offset).map_err(|_| ELF_ERR_BOUNDS)?;
+                let size = usize::try_from(sh.sh_size).map_err(|_| ELF_ERR_BOUNDS)?;
+                let slice = dish(self.bytes, start, size)?;
+                return Ok(Some((slice.as_ptr(), slice.len())));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Nº real de secciones (resuelve el caso 0 vía sh_size de la 0).
+    pub fn shnum(&self, h: &Elf64Ehdr) -> Result<u64, c_int> {
+        if h.e_shnum != 0 {
+            return Ok(h.e_shnum as u64);
+        }
+        if h.e_shoff == 0 {
+            return Ok(0);
+        }
+        Ok(self.shdr_at(h, 0)?.sh_size)
+    }
+
+    /// Datos de un segmento por tipo (primer `p_type` que coincida).
+    pub fn segment_slice(&self, p_type: u32) -> Result<Option<(*const u8, usize)>, c_int> {
+        let h = self.header(false)?;
+        let count = self.phnum(&h)?;
+        for i in 0..count {
+            let ph = self.phdr_at(&h, i)?;
+            if ph.p_type == p_type {
+                let off = usize::try_from(ph.p_offset).map_err(|_| ELF_ERR_BOUNDS)?;
+                let size = usize::try_from(ph.p_filesz).map_err(|_| ELF_ERR_BOUNDS)?;
+                let slice = dish(self.bytes, off, size)?;
+                return Ok(Some((slice.as_ptr(), slice.len())));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Traduce una dirección virtual a puntero del mapeo, validando que
+    /// `[vaddr, vaddr+len)` quede dentro del `p_filesz` de su PT_LOAD.
+    pub fn vaddr_slice(&self, vaddr: u64, len: u64) -> Result<Option<*const u8>, c_int> {
+        let h = self.header(false)?;
+        let count = self.phnum(&h)?;
+        for i in 0..count {
+            let ph = self.phdr_at(&h, i)?;
+            if ph.p_type != PT_LOAD {
+                continue;
+            }
+            let Some(delta) = vaddr.checked_sub(ph.p_vaddr) else {
+                continue;
+            };
+            if delta < ph.p_filesz && len <= ph.p_filesz - delta {
+                let fileoff = ph
+                    .p_offset
+                    .checked_add(delta)
+                    .ok_or(ELF_ERR_BOUNDS)?;
+                let off = usize::try_from(fileoff).map_err(|_| ELF_ERR_BOUNDS)?;
+                let l = usize::try_from(len).map_err(|_| ELF_ERR_BOUNDS)?;
+                return Ok(Some(dish(self.bytes, off, l)?.as_ptr()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Valor de una etiqueta `DT_*` de la sección PT_DYNAMIC mapeada.
+    pub fn dynamic_value(&self, tag: i64) -> Result<Option<u64>, c_int> {
+        let Some((ptr, len)) = self.segment_slice(2 /* PT_DYNAMIC */)? else {
+            return Ok(None);
+        };
+        // SAFETY: `ptr/len` vienen validados de `segment_slice`.
+        let seg = unsafe { core::slice::from_raw_parts(ptr, len) };
+        let mut off = 0usize;
+        while off + 16 <= seg.len() {
+            let d_tag = i64::from_ne_bytes(seg[off..off + 8].try_into().unwrap());
+            let d_val = u64::from_ne_bytes(seg[off + 8..off + 16].try_into().unwrap());
+            if d_tag == 0 {
+                break;
+            }
+            if d_tag == tag {
+                return Ok(Some(d_val));
+            }
+            off += 16;
+        }
+        Ok(None)
+    }
+
+    /// Valida una tabla de relocalizaciones: cada `ELF64_R_SYM(r_info)`
+    /// debe ser 0 o < `sym_count`. Devuelve el índice de la entrada mala
+    /// en el error. No aplica nada: solo valida (la aplicación sigue en C).
+    pub fn validate_reloc_table(
+        &self,
+        rela_vaddr: u64,
+        rela_size: u64,
+        rela_ent: u64,
+        sym_count: u64,
+        is_rela: bool,
+    ) -> Result<(), (c_int, u64)> {
+        let expect_ent: u64 = if is_rela { 24 } else { 16 };
+        if rela_ent != expect_ent {
+            return Err((ELF_ERR_BOUNDS, 0));
+        }
+        let count = rela_size / expect_ent;
+        let Some(table_ptr) = self
+            .vaddr_slice(rela_vaddr, rela_size)
+            .map_err(|e| (e, 0))?
+        else {
+            return Err((ELF_ERR_BOUNDS, 0));
+        };
+        // SAFETY: `table_ptr` validado contra el PT_LOAD; longitud = rela_size.
+        let table = unsafe {
+            core::slice::from_raw_parts(table_ptr, rela_size as usize)
+        };
+        for i in 0..count {
+            let off = (i * expect_ent) as usize;
+            let r_info = u64::from_ne_bytes(table[off + 8..off + 16].try_into().unwrap());
+            let sym = r_info >> 32;
+            if sym != 0 && sym >= sym_count {
+                return Err((ELF_ERR_BOUNDS, i));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Abre y mapea un ELF en solo lectura. Handle opaco para `elfheader_t`
+/// (vive hasta `box64_rust_elf_close`).
+///
+/// # Safety (C side)
+/// `path` debe ser una C string válida o nula.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_open_path(path: *const core::ffi::c_char) -> *mut Box64ElfFile {
+    match Box64ElfFile::open_path(path) {
+        Some(f) => Box::into_raw(Box::new(f)),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// Libera el mapeo (munmap). Nulo = no-op.
+///
+/// # Safety (C side)
+/// `handle` debe ser de `box64_rust_elf_open_path` sin cerrar aún.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_close(handle: *mut Box64ElfFile) {
+    if !handle.is_null() {
+        // SAFETY: único `Box` vivo por handle, según contrato.
+        unsafe { drop(Box::from_raw(handle)) };
+    }
+}
+
+/// Puntero a `len` bytes en `offset` del mapeo (nulo si fuera de rango).
+///
+/// # Safety (C side)
+/// `handle` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_slice_at(
+    handle: *mut Box64ElfFile,
+    offset: u64,
+    len: u64,
+) -> *const u8 {
+    if handle.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: handle válido según contrato.
+    unsafe { &*handle }.slice_at(offset, len)
+}
+
+/// `e_shoff` del ELF mapeado (0 si no se puede leer).
+///
+/// # Safety (C side)
+/// `handle` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_e_shoff(handle: *mut Box64ElfFile) -> u64 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: handle válido según contrato.
+    let f = unsafe { &*handle }.file();
+    match f.header(false) {
+        Ok(h) => h.e_shoff,
+        Err(_) => 0,
+    }
+}
+
+/// Sección por nombre: 1 si existe (`*out_ptr`/`*out_len` dentro del
+/// mapeo), 0 si no, negativo si el fichero no es un ELF64 válido.
+///
+/// # Safety (C side)
+/// `handle` válido o nulo; `name` C string válida; salidas válidas o nulas.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_find_section(
+    handle: *mut Box64ElfFile,
+    name: *const core::ffi::c_char,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) -> c_int {
+    if handle.is_null() || name.is_null() {
+        return ELF_ERR_NULL;
+    }
+    // SAFETY: `name` es una C string válida por contrato.
+    let wanted = unsafe { core::ffi::CStr::from_ptr(name) }.to_bytes();
+    // SAFETY: handle válido según contrato.
+    let f = unsafe { &*handle }.file();
+    match f.find_section(wanted) {
+        Ok(Some((ptr, len))) => {
+            // SAFETY: salidas válidas o nulas por contrato.
+            unsafe {
+                if !out_ptr.is_null() {
+                    *out_ptr = ptr;
+                }
+                if !out_len.is_null() {
+                    *out_len = len;
+                }
+            }
+            1
+        }
+        Ok(None) => 0,
+        Err(e) => e,
+    }
+}
+
+/// Datos de un segmento `p_type`: 1 si existe, 0 si no, negativo si error.
+///
+/// # Safety (C side)
+/// `handle` válido o nulo; salidas válidas o nulas.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_segment_slice(
+    handle: *mut Box64ElfFile,
+    p_type: u32,
+    out_ptr: *mut *const u8,
+    out_len: *mut usize,
+) -> c_int {
+    if handle.is_null() {
+        return ELF_ERR_NULL;
+    }
+    // SAFETY: handle válido según contrato.
+    let f = unsafe { &*handle }.file();
+    match f.segment_slice(p_type) {
+        Ok(Some((ptr, len))) => {
+            // SAFETY: salidas válidas o nulas por contrato.
+            unsafe {
+                if !out_ptr.is_null() {
+                    *out_ptr = ptr;
+                }
+                if !out_len.is_null() {
+                    *out_len = len;
+                }
+            }
+            1
+        }
+        Ok(None) => 0,
+        Err(e) => e,
+    }
+}
+
+/// Traduce `vaddr[..len]` a puntero del mapeo (validado contra PT_LOAD).
+/// Devuelve nulo si no cabe en ningún segmento.
+///
+/// # Safety (C side)
+/// `handle` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_vaddr_slice(
+    handle: *mut Box64ElfFile,
+    vaddr: u64,
+    len: u64,
+) -> *const u8 {
+    if handle.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: handle válido según contrato.
+    let f = unsafe { &*handle }.file();
+    match f.vaddr_slice(vaddr, len) {
+        Ok(Some(ptr)) => ptr,
+        _ => std::ptr::null(),
+    }
+}
+
+/// Valor de una etiqueta dinámica (`DT_SYMTAB`=6, …) del segmento
+/// PT_DYNAMIC mapeado: 1 si presente (`*out_value`), 0 si no.
+///
+/// # Safety (C side)
+/// `handle` válido o nulo; `out_value` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_dynamic_value(
+    handle: *mut Box64ElfFile,
+    tag: i64,
+    out_value: *mut u64,
+) -> c_int {
+    if handle.is_null() {
+        return ELF_ERR_NULL;
+    }
+    // SAFETY: handle válido según contrato.
+    let f = unsafe { &*handle }.file();
+    match f.dynamic_value(tag) {
+        Ok(Some(v)) => {
+            // SAFETY: salida válida o nula por contrato.
+            unsafe {
+                if !out_value.is_null() {
+                    *out_value = v;
+                }
+            }
+            1
+        }
+        Ok(None) => 0,
+        Err(e) => e,
+    }
+}
+
+/// Valida los índices de símbolo de una tabla RELA/REL del mapeo antes
+/// de que C la aplique. 0 = ok; `ELF_ERR_BOUNDS` con `*out_bad` =
+/// índice de la primera entrada mala.
+///
+/// # Safety (C side)
+/// `handle` válido o nulo; `out_bad_index` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_elf_validate_relocs(
+    handle: *mut Box64ElfFile,
+    vaddr: u64,
+    size: u64,
+    ent: u64,
+    sym_count: u64,
+    is_rela: c_int,
+    out_bad_index: *mut u64,
+) -> c_int {
+    if handle.is_null() {
+        return ELF_ERR_NULL;
+    }
+    // SAFETY: handle válido según contrato.
+    let f = unsafe { &*handle }.file();
+    match f.validate_reloc_table(vaddr, size, ent, sym_count, is_rela != 0) {
+        Ok(()) => ELF_OK,
+        Err((code, bad)) => {
+            // SAFETY: salida válida o nula por contrato.
+            unsafe {
+                if !out_bad_index.is_null() {
+                    *out_bad_index = bad;
+                }
+            }
+            code
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -768,6 +1338,71 @@ mod tests {
     #[test]
     fn estructuras_repr_c_tamanos() {
         assert_eq!(std::mem::size_of::<Box64LoadFootprint>(), 72);
+    }
+
+    #[test]
+    fn mapeo_open_inspect_close() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("box64_elftest_{}.elf", std::process::id()));
+        std::fs::write(&path, mini_elf()).unwrap();
+        let cpath = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        let handle = unsafe { box64_rust_elf_open_path(cpath.as_ptr()) };
+        assert!(!handle.is_null());
+        // Magic en offset 0 del mapeo
+        let magic = unsafe { box64_rust_elf_slice_at(handle, 0, 4) };
+        assert_eq!(unsafe { std::slice::from_raw_parts(magic, 4) }, &ELF_MAGIC);
+        // e_shoff leído del mapeo
+        assert_eq!(unsafe { box64_rust_elf_e_shoff(handle) }, 288);
+        // Sección ".text" zero-copy: mismo puntero que slice_at(0x100)
+        let mut p: *const u8 = std::ptr::null();
+        let mut l: usize = 0;
+        let rc = unsafe { box64_rust_elf_find_section(handle, b".text\0".as_ptr().cast(), &mut p, &mut l) };
+        assert_eq!(rc, 1);
+        assert_eq!(p, unsafe { box64_rust_elf_slice_at(handle, 0x100, 0x20) });
+        assert_eq!(l, 0x20);
+        // phdr0: PT_LOAD vaddr 0, filesz 0x100, offset 0 -> [0x80, +0x80) cabe;
+        // [0x80, +0x100) excede el filesz aunque el fichero tenga 512 B.
+        assert!(!unsafe { box64_rust_elf_vaddr_slice(handle, 0x80, 0x80) }.is_null());
+        assert!(unsafe { box64_rust_elf_vaddr_slice(handle, 0x80, 0x100) }.is_null());
+        // Cerrar libera el mapeo; cerrar nulo es no-op.
+        unsafe { box64_rust_elf_close(handle) };
+        unsafe { box64_rust_elf_close(std::ptr::null_mut()) };
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn validacion_relocs_indices() {
+        // Buffer con PT_LOAD0 cubriendo todo (vaddr 0 == offset 0) y tabla
+        // RELA en 0x400: sym0 ok, sym5 ok (count 6), sym99 malo en idx 2.
+        let mut b = mini_elf();
+        b.resize(0x800, 0);
+        w64(&mut b, 64 + 0x20, 0x800); // p_filesz[0]
+        w64(&mut b, 64 + 0x28, 0x800); // p_memsz[0]
+        // entrada 0: sym 0 (STN_UNDEF permitido siempre)
+        w64(&mut b, 0x400 + 8, (0u64 << 32) | 7);
+        // entrada 1: sym 5 < 6 ok
+        w64(&mut b, 0x400 + 24 + 8, (5u64 << 32) | 7);
+        // entrada 2: sym 99 fuera de rango
+        w64(&mut b, 0x400 + 48 + 8, (99u64 << 32) | 7);
+        {
+            let f = Elf64File::new(&b);
+            assert_eq!(
+                f.validate_reloc_table(0x400, 72, 24, 6, true),
+                Err((ELF_ERR_BOUNDS, 2))
+            );
+            assert!(f.validate_reloc_table(0x400, 72, 24, 100, true).is_ok());
+        }
+        // REL (ent=16) con sym malo en la primera entrada
+        w64(&mut b, 0x400 + 8, (42u64 << 32) | 1);
+        let f = Elf64File::new(&b);
+        assert_eq!(
+            f.validate_reloc_table(0x400, 16, 16, 6, false),
+            Err((ELF_ERR_BOUNDS, 0))
+        );
+        // Tamaño de entrada incorrecto
+        assert!(f.validate_reloc_table(0x400, 48, 99, 6, true).is_err());
+        // vaddr fuera de todo PT_LOAD
+        assert!(f.validate_reloc_table(0xdead000, 48, 24, 6, true).is_err());
     }
 
     #[test]

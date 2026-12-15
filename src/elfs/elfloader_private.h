@@ -143,6 +143,10 @@ typedef struct elfheader_s {
 
     FILE*       file;
     int         fileno;
+    // Fase 4.2 (Rust): Box64ElfFile* — si no es NULL, las tablas
+    // (PHEntries/SHEntries/SHStrTab/StrTab/SymTab/DynStr/DynSym/Dynamic)
+    // apuntan dentro de ese mapeo y NO deben liberarse con actual_free.
+    void*       rust_elf_file;
 
     cleanup_t           *cleanups;          // atexit functions
     int                 clean_sz;

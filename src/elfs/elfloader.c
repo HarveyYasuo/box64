@@ -67,6 +67,112 @@ static int getElfIndex(box64context_t* ctx, elfheader_t* head) {
     return -1;
 }
 
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 4.2 (Rust): redirige las tablas ya copiadas por ParseElfHeader64
+// hacia un mapeo de solo lectura del fichero (zero-copy retenido).
+// Devuelve 1 si ha redirigido (h->rust_elf_file activo), 0 si se queda el
+// camino C intacto, -1 si las relocalizaciones no validan (abortar carga).
+static int TryRustZeroCopyTables(elfheader_t* h)
+{
+    if(box64_is32bits || !h->path || !h->path[0])
+        return 0;
+    Box64ElfFile* fh = box64_rust_elf_open_path(h->path);
+    if(!fh)
+        return 0;
+    const uint8_t* new_ph = NULL;
+    const uint8_t* new_sh = NULL;
+    const uint8_t* new_shstr = NULL;
+    const uint8_t* new_strtab = NULL;
+    const uint8_t* new_symtab = NULL;
+    const uint8_t* new_dynstr = NULL;
+    const uint8_t* new_dynsym = NULL;
+    const uint8_t* new_dynamic = NULL;
+    size_t tmp_len = 0;
+    int ok = 1;
+
+    if(h->PHEntries._64) {
+        new_ph = box64_rust_elf_slice_at(fh, h->e_phoff, (uint64_t)h->numPHEntries * sizeof(Elf64_Phdr));
+        if(!new_ph) ok = 0;
+    }
+    if(ok && h->SHEntries._64) {
+        uint64_t shoff = box64_rust_elf_e_shoff(fh);
+        new_sh = box64_rust_elf_slice_at(fh, shoff, (uint64_t)h->numSHEntries * sizeof(Elf64_Shdr));
+        if(!new_sh) ok = 0;
+    }
+    if(ok && h->SHStrTab) {
+        if(box64_rust_elf_find_section(fh, ".shstrtab", &new_shstr, &tmp_len) != 1) ok = 0;
+    }
+    if(ok && h->StrTab) {
+        if(box64_rust_elf_find_section(fh, ".strtab", &new_strtab, &tmp_len) != 1) ok = 0;
+    }
+    if(ok && h->SymTab._64) {
+        if(box64_rust_elf_find_section(fh, ".symtab", &new_symtab, &tmp_len) != 1) ok = 0;
+    }
+    if(ok && h->DynStr) {
+        if(box64_rust_elf_find_section(fh, ".dynstr", &new_dynstr, &tmp_len) != 1) {
+            // Fallback: la copia C vino de DT_STRTAB (LoadSubLoadSection)
+            new_dynstr = NULL;
+            if(!h->DynStrTab || !h->szDynStrTab) {
+                ok = 0;
+            } else {
+                new_dynstr = box64_rust_elf_vaddr_slice(fh, (uint64_t)(uintptr_t)h->DynStrTab, h->szDynStrTab);
+                if(!new_dynstr) ok = 0;
+            }
+        }
+    }
+    if(ok && h->DynSym._64) {
+        if(box64_rust_elf_find_section(fh, ".dynsym", &new_dynsym, &tmp_len) != 1) {
+            // Fallback: DT_SYMTAB traducido por vaddr
+            uint64_t symtab_vaddr = 0;
+            new_dynsym = NULL;
+            if(box64_rust_elf_dynamic_value(fh, DT_SYMTAB, &symtab_vaddr) != 1) {
+                ok = 0;
+            } else {
+                new_dynsym = box64_rust_elf_vaddr_slice(fh, symtab_vaddr, (uint64_t)h->numDynSym * sizeof(Elf64_Sym));
+                if(!new_dynsym) ok = 0;
+            }
+        }
+    }
+    if(ok && h->Dynamic._64) {
+        if(box64_rust_elf_find_section(fh, ".dynamic", &new_dynamic, &tmp_len) != 1) {
+            // Fallback: segmento PT_DYNAMIC
+            new_dynamic = NULL;
+            if(box64_rust_elf_segment_slice(fh, PT_DYNAMIC, &new_dynamic, &tmp_len) != 1) ok = 0;
+        }
+    }
+    if(ok) {
+        // Validar índices de símbolo de RELA/REL antes de que C los aplique.
+        uint64_t bad = 0;
+        int rc = 0;
+        if(h->rela && h->relasz)
+            rc = box64_rust_elf_validate_relocs(fh, h->rela, h->relasz, h->relaent, h->numDynSym, 1, &bad);
+        if(!rc && h->rel && h->relsz)
+            rc = box64_rust_elf_validate_relocs(fh, h->rel, h->relsz, h->relent, h->numDynSym, 0, &bad);
+        if(rc) {
+            printf_log(LOG_INFO, "Invalid ELF relocation symbol index at entry %llu (Rust validator rc=%d)\n", (unsigned long long)bad, rc);
+            box64_rust_elf_close(fh);
+            return -1;
+        }
+    }
+    if(!ok) {
+        box64_rust_elf_close(fh);
+        return 0;
+    }
+    // Commit atómico: liberar las copias C y apuntar al mapeo.
+    if(h->PHEntries._64) { actual_free(h->PHEntries._64); h->PHEntries._64 = (Elf64_Phdr*)new_ph; }
+    if(h->SHEntries._64) { actual_free(h->SHEntries._64); h->SHEntries._64 = (Elf64_Shdr*)new_sh; }
+    if(h->SHStrTab) { actual_free(h->SHStrTab); h->SHStrTab = (char*)new_shstr; }
+    if(h->StrTab) { actual_free(h->StrTab); h->StrTab = (char*)new_strtab; }
+    if(h->SymTab._64) { actual_free(h->SymTab._64); h->SymTab._64 = (Elf64_Sym*)new_symtab; }
+    if(h->DynStr) { actual_free(h->DynStr); h->DynStr = (char*)new_dynstr; }
+    if(h->DynSym._64) { actual_free(h->DynSym._64); h->DynSym._64 = (Elf64_Sym*)new_dynsym; }
+    if(h->Dynamic._64) { actual_free(h->Dynamic._64); h->Dynamic._64 = (Elf64_Dyn*)new_dynamic; }
+    h->rust_elf_file = fh;
+    printf_dump(LOG_DEBUG, "ELF tables redirected to Rust zero-copy mapping\n");
+    return 1;
+}
+#endif
+
 elfheader_t* LoadAndCheckElfHeader(FILE* f, const char* name, int exec)
 {
     elfheader_t *h = box64_is32bits?ParseElfHeader32(f, name, exec):ParseElfHeader64(f, name, exec);
@@ -83,6 +189,16 @@ elfheader_t* LoadAndCheckElfHeader(FILE* f, const char* name, int exec)
     h->file = f;
     h->fileno = fileno(f);
 
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 4.2 (Rust): intentar zero-copy retenido sobre mapeo de fichero.
+    // Si las relocalizaciones no validan, abortar la carga (antes el
+    // código C habría leído fuera de DynSym al aplicarlas).
+    if(!box64_is32bits && TryRustZeroCopyTables(h) < 0) {
+        FreeElfHeader(&h);
+        return NULL;
+    }
+#endif
+
     return h;
 }
 
@@ -94,14 +210,19 @@ void FreeElfHeader(elfheader_t** head)
     if(my_context)
         RemoveElfHeader(my_context, h);
 
-    actual_free(h->PHEntries._64); //_64 or _32 doesn't mater for free, it's the same address
-    actual_free(h->SHEntries._64);
-    actual_free(h->SHStrTab);
-    actual_free(h->StrTab);
-    actual_free(h->Dynamic._64);
-    actual_free(h->DynStr);
-    actual_free(h->SymTab._64);
-    actual_free(h->DynSym._64);
+    if(!h->rust_elf_file) {
+        // Sin mapeo Rust: las tablas son copias propias y se liberan aquí.
+        // Con mapeo (Fase 4.2): apuntan dentro de Box64ElfFile y se liberan
+        // con box64_rust_elf_close() más abajo, nunca con actual_free().
+        actual_free(h->PHEntries._64); //_64 or _32 doesn't mater for free, it's the same address
+        actual_free(h->SHEntries._64);
+        actual_free(h->SHStrTab);
+        actual_free(h->StrTab);
+        actual_free(h->Dynamic._64);
+        actual_free(h->DynStr);
+        actual_free(h->SymTab._64);
+        actual_free(h->DynSym._64);
+    }
 
     FreeElfMemory(h);
 
@@ -109,6 +230,12 @@ void FreeElfHeader(elfheader_t** head)
     actual_free(h->path);
     if(h->file)
         fclose(h->file);
+#ifdef BOX64_WITH_RUST_CORE
+    if(h->rust_elf_file) {
+        box64_rust_elf_close(h->rust_elf_file);
+        h->rust_elf_file = NULL;
+    }
+#endif
     actual_free(h);
 
     *head = NULL;

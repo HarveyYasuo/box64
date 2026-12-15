@@ -51,7 +51,19 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   transmutar referencias), todo acotado: corrupciones y truncados no
   panican (tests byte a byte). Las tablas `calloc`+`fread` y la
   relocalización siguen en C (Fase 4.2).
-- [ ] **Fase 4.2** — Relocalización y tablas zero-copy (`elfloader.c`).
+- [x] **Fase 4.2** — Zero-copy real de tablas ELF (ABI 7): `Box64ElfFile`
+  mapea el fichero entero en solo lectura (syscalls directas, sin pasar por
+  el `mmap` interceptado) y vive en `elfheader_t::rust_elf_file`;
+  `PHEntries/SHEntries/SHStrTab/StrTab/SymTab/DynStr/DynSym/Dynamic`
+  apuntan al mapeo tras una redirección atómica (si algo no resuelve, se
+  conservan las copias C). `FreeElfHeader` no libera buffers del mapeo y
+  cierra con `munmap` al final. Auditoría previa: ningún código muta esas
+  tablas tras la carga (`PatchLoadedDynamicSection` parchea la copia ya
+  cargada en memoria guest). Validación de índices de símbolo de
+  RELA/REL en Rust antes de que C aplique relocalizaciones. Las lecturas
+  `calloc`+`fread` iniciales de `ParseElfHeader64` se mantienen como paso
+  transitorio (se liberan al redirigir); el ahorro es que las tablas ya
+  no ocupan heap anónimo retenido, sino páginas de fichero descartables.
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
@@ -151,6 +163,14 @@ plain y Rust. Ojo: el campo `align=` de ese mensaje difiere entre builds
 (0x0 vs 0xd) porque el `printf_log` upstream tiene un argumento de menos
 y lee basura de varargs en ambas — no es el valor calculado (que en Rust
 se asigna desde la huella `fp.align` con la misma lógica de siempre).
+
+**Fase 4.2:** `ctest` 60/60 en ambas builds; redirect verificado en vivo
+(`ELF tables redirected to Rust zero-copy mapping` con `/usr/bin/true` a
+`BOX64_LOG=2`, más `ls` del sistema y el estrés sintético bajo la build
+Rust sin fallos). Sin valgrind/ASan disponibles en este host: la
+verificación de `FreeElfHeader` es por revisión del código (guarda
+`rust_elf_file` antes de cualquier `actual_free` de tablas + `close` al
+final) más la suite `ctest`, que ejercita carga/descarga de librerías.
 
 ## Compilar
 

@@ -11,37 +11,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 6
-
-#define ELFCLASS64 2
-
-#define ELFDATA2LSB 1
-
-#define EV_CURRENT 1
-
-#define ELFOSABI_NONE 0
-
-#define ELFOSABI_SYSV 0
-
-#define ELFOSABI_LINUX 3
-
-#define ET_EXEC 2
-
-#define ET_DYN 3
-
-#define EM_X86_64 62
-
-#define PT_LOAD 1
-
-#define PT_TLS 7
-
-#define PT_GNU_STACK 1685382481
-
-#define PN_XNUM 65535
-
-#define SHN_UNDEF 0
-
-#define SHN_XINDEX 65535
+#define BOX64_RUST_ABI_VERSION 7
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -103,6 +73,14 @@ typedef struct Box64AllMemMap Box64AllMemMap;
  * valor es el contador (misma representación que los nodos de `rb_inc`).
  */
 typedef struct Box64DbSizesMap Box64DbSizesMap;
+
+/**
+ * Handle opaco de un ELF mapeado en solo lectura (`MAP_PRIVATE`).
+ * Las páginas se cargan bajo demanda y el kernel puede descartarlas
+ * limpiamente bajo presión de memoria: a diferencia de las copias
+ * `calloc` de C, no ocupan RSS anónimo permanente.
+ */
+typedef struct Box64ElfFile Box64ElfFile;
 
 /**
  * Handle genérico de payload `u64` (punteros como enteros):
@@ -349,8 +327,6 @@ typedef struct Box64LoadFootprint {
     uint64_t tlsfilesize;
     uint64_t tlsalign;
 } Box64LoadFootprint;
-
-#define ELF_MAGIC { 127, 69, 76, 70, }
 
 /**
  * Returns the ABI version of the Rust core (see `BOX64_RUST_ABI_VERSION`).
@@ -708,3 +684,95 @@ int box64_rust_elf_section_name(const uint8_t *data,
                                 uint32_t sh_name,
                                 const uint8_t **out_ptr,
                                 uintptr_t *out_len);
+
+/**
+ * Abre y mapea un ELF en solo lectura. Handle opaco para `elfheader_t`
+ * (vive hasta `box64_rust_elf_close`).
+ *
+ * # Safety (C side)
+ * `path` debe ser una C string válida o nula.
+ */
+struct Box64ElfFile *box64_rust_elf_open_path(const char *path);
+
+/**
+ * Libera el mapeo (munmap). Nulo = no-op.
+ *
+ * # Safety (C side)
+ * `handle` debe ser de `box64_rust_elf_open_path` sin cerrar aún.
+ */
+void box64_rust_elf_close(struct Box64ElfFile *handle);
+
+/**
+ * Puntero a `len` bytes en `offset` del mapeo (nulo si fuera de rango).
+ *
+ * # Safety (C side)
+ * `handle` válido o nulo.
+ */
+const uint8_t *box64_rust_elf_slice_at(struct Box64ElfFile *handle, uint64_t offset, uint64_t len);
+
+/**
+ * `e_shoff` del ELF mapeado (0 si no se puede leer).
+ *
+ * # Safety (C side)
+ * `handle` válido o nulo.
+ */
+uint64_t box64_rust_elf_e_shoff(struct Box64ElfFile *handle);
+
+/**
+ * Sección por nombre: 1 si existe (`*out_ptr`/`*out_len` dentro del
+ * mapeo), 0 si no, negativo si el fichero no es un ELF64 válido.
+ *
+ * # Safety (C side)
+ * `handle` válido o nulo; `name` C string válida; salidas válidas o nulas.
+ */
+int box64_rust_elf_find_section(struct Box64ElfFile *handle,
+                                const char *name,
+                                const uint8_t **out_ptr,
+                                uintptr_t *out_len);
+
+/**
+ * Datos de un segmento `p_type`: 1 si existe, 0 si no, negativo si error.
+ *
+ * # Safety (C side)
+ * `handle` válido o nulo; salidas válidas o nulas.
+ */
+int box64_rust_elf_segment_slice(struct Box64ElfFile *handle,
+                                 uint32_t p_type,
+                                 const uint8_t **out_ptr,
+                                 uintptr_t *out_len);
+
+/**
+ * Traduce `vaddr[..len]` a puntero del mapeo (validado contra PT_LOAD).
+ * Devuelve nulo si no cabe en ningún segmento.
+ *
+ * # Safety (C side)
+ * `handle` válido o nulo.
+ */
+const uint8_t *box64_rust_elf_vaddr_slice(struct Box64ElfFile *handle,
+                                          uint64_t vaddr,
+                                          uint64_t len);
+
+/**
+ * Valor de una etiqueta dinámica (`DT_SYMTAB`=6, …) del segmento
+ * PT_DYNAMIC mapeado: 1 si presente (`*out_value`), 0 si no.
+ *
+ * # Safety (C side)
+ * `handle` válido o nulo; `out_value` válido o nulo.
+ */
+int box64_rust_elf_dynamic_value(struct Box64ElfFile *handle, int64_t tag, uint64_t *out_value);
+
+/**
+ * Valida los índices de símbolo de una tabla RELA/REL del mapeo antes
+ * de que C la aplique. 0 = ok; `ELF_ERR_BOUNDS` con `*out_bad` =
+ * índice de la primera entrada mala.
+ *
+ * # Safety (C side)
+ * `handle` válido o nulo; `out_bad_index` válido o nulo.
+ */
+int box64_rust_elf_validate_relocs(struct Box64ElfFile *handle,
+                                   uint64_t vaddr,
+                                   uint64_t size,
+                                   uint64_t ent,
+                                   uint64_t sym_count,
+                                   int is_rela,
+                                   uint64_t *out_bad_index);

@@ -59,7 +59,7 @@ const SYS_MUNMAP: i64 = -1;
 /// `setProtection` → `Box64ProtMap` → este mismo allocator. Llamarlo con
 /// el spinlock cogido era un autodeadlock (visto en gdb en la Fase 3.4).
 /// Devuelve -1 (estilo MAP_FAILED) en error.
-fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
+pub(crate) fn syscall_mmap(length: usize, prot: u64, flags: u64, fd: i64) -> *mut std::ffi::c_void {
     #[cfg(target_arch = "x86_64")]
     {
         let mut ret: i64;
@@ -71,9 +71,9 @@ fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
                 inlateout("rax") SYS_MMAP => ret,
                 in("rdi") 0usize,
                 in("rsi") length,
-                in("rdx") (PROT_READ | PROT_WRITE) as u64,
-                in("r10") (MAP_PRIVATE | MAP_ANONYMOUS) as u64,
-                in("r8") FD_NONE,
+                in("rdx") prot,
+                in("r10") flags,
+                in("r8") fd,
                 in("r9") 0i64,
                 out("rcx") _,
                 out("r11") _,
@@ -94,9 +94,9 @@ fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
                 "svc 0",
                 inlateout("x0") 0usize => ret,
                 in("x1") length,
-                in("x2") (PROT_READ | PROT_WRITE) as u64,
-                in("x3") (MAP_PRIVATE | MAP_ANONYMOUS) as u64,
-                in("x4") FD_NONE,
+                in("x2") prot,
+                in("x3") flags,
+                in("x4") fd,
                 in("x5") 0i64,
                 in("x8") SYS_MMAP,
             );
@@ -124,16 +124,16 @@ fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
             mmap(
                 std::ptr::null_mut(),
                 length,
-                PROT_READ | PROT_WRITE,
-                MAP_PRIVATE | MAP_ANONYMOUS,
-                FD_NONE as std::ffi::c_int,
+                prot as std::ffi::c_int,
+                flags as std::ffi::c_int,
+                fd as std::ffi::c_int,
                 0,
             )
         }
     }
 }
 
-fn syscall_munmap(addr: *mut std::ffi::c_void, length: usize) {
+pub(crate) fn syscall_munmap(addr: *mut std::ffi::c_void, length: usize) {
     #[cfg(target_arch = "x86_64")]
     unsafe {
         let mut ret: i64;
@@ -266,7 +266,7 @@ impl MmapAllocator {
 
     fn reserve_chunk(&self, st: &mut State) {
         // SAFETY: mmap directo, sin pasar por el malloc interceptado.
-        let ptr = syscall_mmap(CHUNK_SIZE);
+        let ptr = syscall_mmap(CHUNK_SIZE, (PROT_READ | PROT_WRITE) as u64, (MAP_PRIVATE | MAP_ANONYMOUS) as u64, FD_NONE);
         if ptr as isize == -1 {
             // Sin arena: marcamos chunk agotado; carve devolverá 0 (fallo).
             st.chunk_ptr = 0;
@@ -317,7 +317,7 @@ unsafe impl GlobalAlloc for MmapAllocator {
             None => return std::ptr::null_mut(),
         };
         // SAFETY: mmap directo, sin malloc interceptado.
-        let base = syscall_mmap(rounded);
+        let base = syscall_mmap(rounded, (PROT_READ | PROT_WRITE) as u64, (MAP_PRIVATE | MAP_ANONYMOUS) as u64, FD_NONE);
         if base as isize == -1 {
             return std::ptr::null_mut();
         }
