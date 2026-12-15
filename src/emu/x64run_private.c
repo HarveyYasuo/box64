@@ -16,6 +16,9 @@
 #include "box64cpu_util.h"
 #include "x64emu_private.h"
 #include "x64run_private.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "box64context.h"
 #include "librarian.h"
 #include "symbolfuncs.h"
@@ -211,6 +214,7 @@ static uint64_t F64(uintptr_t* addr) {
     return ret;
 }
 
+#ifndef BOX64_WITH_RUST_CORE
 reg64_t* GetECommon_32(x64emu_t* emu, uintptr_t* addr, uint8_t m, uint32_t base)
 {
     if (m<=7) {
@@ -345,6 +349,36 @@ reg64_t* GetECommon(x64emu_t* emu, uintptr_t* addr, rex_t rex, uint8_t m, uint8_
         return (reg64_t*)base;
     }
 }
+
+#else // BOX64_WITH_RUST_CORE
+// Fase 6.3 (Rust): núcleo ModR/M+SIB en rust_core/src/modrm.rs.
+// Los wrappers conservan las firmas C exactas; flags: bit0=is32bits, bit1=is67.
+reg64_t* GetECommon_32(x64emu_t* emu, uintptr_t* addr, uint8_t m, uint32_t base)
+{
+    return (reg64_t*)box64_rust_get_e_common((Box64X64Emu*)emu, addr, 0, 1, base, m, 0);
+}
+
+reg64_t* GetECommon_16(x64emu_t *emu, uintptr_t* addr, uint8_t m, uint32_t offset)
+{
+    return (reg64_t*)box64_rust_get_e_common((Box64X64Emu*)emu, addr, 0, 3, offset, m, 0);
+}
+
+reg64_t* GetECommon_64(x64emu_t* emu, uintptr_t* addr, rex_t rex, uint8_t m, uint8_t delta, uintptr_t base)
+{
+    return (reg64_t*)box64_rust_get_e_common_64((Box64X64Emu*)emu, addr, rex.rex, m, delta, base);
+}
+
+reg64_t* GetECommon32O(x64emu_t* emu, uintptr_t* addr, rex_t rex, uint8_t m, uint8_t delta, uintptr_t base)
+{
+    return (reg64_t*)box64_rust_get_e_common32o((Box64X64Emu*)emu, addr, rex.rex, m, delta, base);
+}
+
+reg64_t* GetECommon(x64emu_t* emu, uintptr_t* addr, rex_t rex, uint8_t m, uint8_t delta)
+{
+    uint16_t flags = (rex.is32bits?1:0) | (rex.is67?2:0);
+    return (reg64_t*)box64_rust_get_e_common((Box64X64Emu*)emu, addr, rex.rex, flags, rex.offset, m, delta);
+}
+#endif // BOX64_WITH_RUST_CORE
 
 reg64_t* GetEb(x64emu_t *emu, uintptr_t* addr, rex_t rex, uint8_t v, uint8_t delta)
 {

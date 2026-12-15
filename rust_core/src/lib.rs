@@ -32,6 +32,8 @@ pub mod symbols;
 pub mod emu;
 /// Fase 6.2: primitivas ALU de x64primop.c.
 pub mod alu;
+/// Fase 6.3: decodificación ModR/M + SIB y direcciones efectivas.
+pub mod modrm;
 
 /// Fase 3.4: el `MmapAllocator` pasa a ser el asignador global del crate.
 /// A partir de aquí **ninguna** asignación de Rust (incluidos los nodos del
@@ -43,7 +45,7 @@ static GLOBAL: alloc::MmapAllocator = alloc::MmapAllocator::new();
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.
-pub const BOX64_RUST_ABI_VERSION: u32 = 10;
+pub const BOX64_RUST_ABI_VERSION: u32 = 11;
 
 /// Human-readable version string, without a trailing NUL.
 const VERSION: &[u8] = b"box64_rust_core 0.1.0";
@@ -132,7 +134,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_version_is_ten() {
+    fn abi_version_is_eleven() {
         // 1: Fase 1 (version + parse_bool). 2: Fase 2.1 (Box64EnvConfig).
         // 3: Fase 3.1 (Box64ProtMap). 4: Fase 3.2 (RangeMap genérico +
         // Box64AllMemMap). 5: Fase 3.5 (U64Map, DbSizesMap, blocks storage).
@@ -141,7 +143,8 @@ mod tests {
         // 8: Fase 5 (hashes ELF + Box64SymbolMap).
         // 9: Fase 6.1 (Box64X64Emu prefijo + UpdateFlags).
         // 10: Fase 6.2 (primitivas ALU de x64primop.c).
-        assert_eq!(box64_rust_core_abi_version(), 10);
+        // 11: Fase 6.3 (ModR/M + SIB, direcciones efectivas).
+        assert_eq!(box64_rust_core_abi_version(), 11);
     }
 
     #[test]

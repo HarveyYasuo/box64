@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 10
+#define BOX64_RUST_ABI_VERSION 11
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -951,3 +951,43 @@ const char *box64_rust_versymbols_name_at(struct Box64VerSymbolsMap *map,
  * con `Box64X64Emu`, verificado por `_Static_assert` en C) o nulo.
  */
 void box64_rust_update_flags(Box64X64Emu *emu, int cputype);
+
+/**
+ * `GetECommon(emu, addr, rex, m, delta)`; `flags`: bit0=is32bits, bit1=is67.
+ *
+ * # Safety (C side)
+ * `emu`/`addr` válidos (o nulos: devuelve nulo sin tocar nada).
+ */
+void *box64_rust_get_e_common(Box64X64Emu *emu,
+                              uint64_t *addr,
+                              uint8_t rex,
+                              uint16_t flags,
+                              uint64_t offset,
+                              uint8_t m,
+                              uint8_t delta);
+
+/**
+ * `GetECommon_64(emu, addr, rex, m, delta, base)`.
+ *
+ * # Safety (C side)
+ * `emu`/`addr` válidos o nulos.
+ */
+void *box64_rust_get_e_common_64(Box64X64Emu *emu,
+                                 uint64_t *addr,
+                                 uint8_t rex,
+                                 uint8_t m,
+                                 uint8_t delta,
+                                 uint64_t base);
+
+/**
+ * `GetECommon32O(emu, addr, rex, m, delta, base)`.
+ *
+ * # Safety (C side)
+ * `emu`/`addr` válidos o nulos.
+ */
+void *box64_rust_get_e_common32o(Box64X64Emu *emu,
+                                 uint64_t *addr,
+                                 uint8_t rex,
+                                 uint8_t m,
+                                 uint8_t delta,
+                                 uint64_t base);

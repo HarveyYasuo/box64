@@ -81,6 +81,14 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   extendió hasta `error` (con asserts de offset). Los setters inline de
   `x64primop.h` (add/sub/and/…) se quedan en C: solo escriben
   `op1/op2/res/df`, que consume el `UpdateFlags` ya migrado.
+- [x] **Fase 6.3** — Decodificación ModR/M + SIB y direcciones efectivas
+  (`modrm.rs`, ABI 11): núcleo `GetECommon{,_32,_16,_64,32O}` portado con
+  lectura del cursor por `read_unaligned` y avance idéntico a C (SIB,
+  disp8/32 sign-extended, RIP-relativo, REX.B/X, offset de segmento
+  `segs_offs` ya en el prefijo con assert nuevo). Los wrappers
+  `GetEA{,32,32_16}` y los selectores de registro `GetE*/GetG*` quedan en
+  C (delegan en el núcleo migrado). Verificado con `BOX64_DYNAREC=0`:
+  `ctest` 60/60 en ambas builds y ambos modos.
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 

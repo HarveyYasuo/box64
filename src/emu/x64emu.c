@@ -684,6 +684,7 @@ _Static_assert(offsetof(Box64X64Emu, ymm256) == offsetof(x64emu_t, ymm256), "ymm
 _Static_assert(offsetof(Box64X64Emu, x87) == offsetof(x64emu_t, x87), "x87 offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, mmx) == offsetof(x64emu_t, mmx), "mmx offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, sw) == offsetof(x64emu_t, sw), "sw offset mismatch");
+_Static_assert(offsetof(Box64X64Emu, segs_offs) == offsetof(x64emu_t, segs_offs), "segs_offs offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, df) == offsetof(x64emu_t, df), "df offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, op1) == offsetof(x64emu_t, op1), "op1 offset mismatch");
 _Static_assert(offsetof(Box64X64Emu, op2) == offsetof(x64emu_t, op2), "op2 offset mismatch");
