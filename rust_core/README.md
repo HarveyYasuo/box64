@@ -17,8 +17,20 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   `BOX64_RUST_CORE` (OFF por defecto), cabecera C generada con `cbindgen`
   (`src/include/box64_rust.h`) y primera llamada C→Rust visible en
   `box64 --version` (`src/build_info.c`).
-- [ ] **Fase 2** — Periferia: variables `BOX64_*`, tablas hash, lector ELF.
-- [ ] **Fase 3** — Intérprete x86_64 (`#[repr(C)] x64emu_t`, match de opcodes).
+- [x] **Fase 2.1** — Variables simples `BOX64_*` (89 BOOLEAN/INTEGER/INTEGER64)
+  parseadas en Rust sin asignaciones; STRING/ADDRESS siguen en C.
+- [ ] **Fase 2.2** — Resto de env, tablas hash, lector ELF.
+- [x] **Fase 3.1** — `memprot` migrado a un mapa de intervalos Rust
+  (`BTreeMap`, handle opaco, ABI 3). Perfil release: `opt-level = "z"`,
+  `lto = "fat"`.
+- [x] **Fase 3.2** — Generalizado a `RangeMap<V>`; `mapallmem` migrado al
+  mismo núcleo (ABI 4, `Box64AllMemMap` con mutex interno por las lecturas
+  C sin lock), incluidos `leftmost` y `find_free_range`. La familia
+  `memprot_guest*` (guest 4K sobre host 16K) queda preparada y testeada
+  con subdivisión 16K→4K, pero enchufada en C todavía.
+- [ ] **Fase 3.3+** — Resto de árboles (`blockstree`, `rbt_dynmem`, `envmap`,
+  `db_sizes`) y `p_blocks[]` con su `realloc` agresivo.
+- [ ] **Fase 4** — Intérprete x86_64 (`#[repr(C)] x64emu_t`, match de opcodes).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
@@ -66,7 +78,21 @@ frente a 0,16 s del rbtree C en la misma carga; una primera versión con
 
 Lección de diseño: lo que contaba no era la estructura (`BTreeMap` vs
 rbtree) sino el algoritmo de borrado por rangos — `split_at` acotado +
-`extract_if` sobre `[start, end)` en vez de recorrer el mapa entero.
+extracción sobre `[start, end)` en vez de recorrer el mapa entero.
+
+**Fase 3.2 (generalización + `mapallmem`):** el núcleo pasó a
+`RangeMap<V>` sobre `Vec` plano ordenado. Motivo: con `BTreeMap`, al
+desalojar un nodo durante `allmem_set` se disparaba el `free` interceptado
+de Box64 (`guestalloc`), que consulta `isGuestHeap` → `allmem_get` →
+mismo `Mutex` en el mismo hilo: **deadlock** (reproducido con gdb y con el
+test 38 de `ctest` colgado). El `Vec` no asigna por operación y su buffer
+sigue válido durante un `realloc`, así que la relectura reentrante es
+segura; `mapallmem` usa además un mutex reentrante propio. Precio: en el
+estrés sintético (20 000 intervalos, el peor caso para un `Vec`) la CPU
+sube a 0,45 s user frente a 0,07 s del rbtree C (RSS solapado en corridas
+interleaved: plain 115 884 / 117 708 KiB, Rust 128 356 / 113 928 KiB).
+Alternativa futura si se quiere recuperar el ritmo del `BTreeMap`:
+allocator propio que no pase por el `malloc` interceptado.
 
 ## Compilar
 

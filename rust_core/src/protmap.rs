@@ -2,7 +2,7 @@
 //! Fase 3.1 — rastreador de protecciones de páginas (árbol `memprot`).
 //!
 //! Sustituye el rbtree C de rangos `[start, end) -> prot` por un mapa de
-//! intervalos plano sobre `BTreeMap`. Invariante en todo momento: intervalos
+//! intervalos plano sobre un `Vec` ordenado (ver nota en `RangeMap`). Invariante en todo momento: intervalos
 //! ordenados, sin solapes, y adyacentes con el mismo valor siempre
 //! fusionados en uno solo (misma semántica observable que `rb_set`).
 //!
@@ -14,13 +14,22 @@
 //! handle opaco para C: `Box64ProtMap` se crea/destruye con
 //! `box64_rust_prot_map_new/free` y todas las operaciones son null-safe.
 
-use std::collections::BTreeMap;
 use std::ffi::c_int;
 
-/// Mapa de intervalos `[start, end) -> valor` (protección, en la práctica).
-pub struct Box64ProtMap {
-    ranges: BTreeMap<u64, (u64, u32)>,
+/// Mapa genérico de intervalos `[start, end) -> valor` sin solapes.
+/// Dos intervalos adyacentes solo se fusionan si su valor es idéntico
+/// (`val_left == val_right`), igual que `rb_set`.
+pub struct RangeMap<V> {
+    /// Intervalos ordenados por start, sin solapes. Vec plano a propósito:
+    /// cero asignaciones por operación tras el crecimiento, y durante un
+    /// realloc el buffer viejo sigue válido para lecturas reentrantes (el
+    /// allocator de Box64 puede reentrar en `isGuestHeap` durante un
+    /// malloc/free de la std: con nodos BTree eso deadlockeaba, ver gdb).
+    ranges: Vec<(u64, u64, V)>,
 }
+
+/// Specialización usada por `memprot` (protecciones `u32`).
+pub type Box64ProtMap = RangeMap<u32>;
 
 /// Alinea hacia abajo. `page_size` debe ser potencia de dos no nula;
 /// en caso contrario devuelve `addr` sin cambios.
@@ -49,11 +58,9 @@ pub fn align_range(addr: u64, size: u64, page_size: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-impl Box64ProtMap {
+impl<V: Copy + Eq + Default> RangeMap<V> {
     pub fn new() -> Self {
-        Box64ProtMap {
-            ranges: BTreeMap::new(),
-        }
+        RangeMap { ranges: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -64,68 +71,61 @@ impl Box64ProtMap {
         self.ranges.is_empty()
     }
 
+    /// Primer índice cuyo start es >= `pos`.
+    fn lower_bound(&self, pos: u64) -> usize {
+        self.ranges.partition_point(|&(s, _, _)| s < pos)
+    }
+
     /// Garantiza que ningún intervalo cruce `pos` por dentro: si lo hace,
     /// lo parte en dos con el mismo valor.
     fn split_at(&mut self, pos: u64) {
         if pos == 0 {
             return;
         }
-        let split = match self.ranges.range_mut(..pos).next_back() {
-            Some((&start, (end, value))) if *end > pos => Some((start, *end, *value)),
-            _ => None,
-        };
-        if let Some((start, end, value)) = split {
-            if let Some(entry) = self.ranges.get_mut(&start) {
-                entry.0 = pos;
-            }
-            self.ranges.insert(pos, (end, value));
+        let idx = self.ranges.partition_point(|&(s, _, _)| s <= pos);
+        if idx == 0 {
+            return;
+        }
+        let (s, e, v) = self.ranges[idx - 1];
+        if s < pos && e > pos {
+            self.ranges[idx - 1].1 = pos;
+            self.ranges.insert(idx, (pos, e, v));
         }
     }
 
     /// Sobrescribe `[start, end)` con `value` (como `rb_set`), partiendo
-    /// vecinos y fusionando adyacentes con el mismo valor.
-    ///
-    /// Tras `split_at` en ambos bordes, ningún intervalo cruza la frontera,
-    /// así que el segmento central puede extraerse por rango con
-    /// `extract_if` (O(log n) + símbolos borrados) sin recorrer el mapa.
-    pub fn set(&mut self, start: u64, end: u64, value: u32) {
+    /// vecinos y fusionando adyacentes solo si su valor es idéntico.
+    pub fn set(&mut self, start: u64, end: u64, value: V) {
         if start >= end {
             return;
         }
         self.split_at(start);
         self.split_at(end);
-        // Eliminar solo las claves de [start, end) (tras split_at ninguna
-        // cruza los bordes): extract_if visita únicamente ese rango.
-        let _ = self.ranges.extract_if(start..end, |_, _| true).count();
+        let left = self.lower_bound(start);
+        let right = self.lower_bound(end);
+        self.ranges.drain(left..right);
 
-        // ¿Fusionar con el sucesor (empieza justo en `end` con mismo valor)?
-        let next = match self.ranges.range(end..).next() {
-            Some((&ns, (ne, nv))) if ns == end && *nv == value => Some(*ne),
-            _ => None,
-        };
-        if next.is_some() {
-            self.ranges.remove(&end);
+        let mut merged_start = start;
+        let mut merged_end = end;
+        let next_merges = left < self.ranges.len()
+            && self.ranges[left].0 == end
+            && self.ranges[left].2 == value;
+        if next_merges {
+            merged_end = self.ranges[left].1;
         }
-
-        // ¿Fusionar con el predecesor (termina justo en `start`)?
-        let merge_prev = matches!(
-            self.ranges.range(..start).next_back(),
-            Some((_, (prev_end, prev_value))) if *prev_end == start && *prev_value == value
-        );
-        let merged_start = if merge_prev {
-            let (&prev_start, _) = self.ranges.range(..start).next_back().unwrap();
-            if let Some(entry) = self.ranges.get_mut(&prev_start) {
-                entry.0 = end;
+        let prev_merges = left > 0
+            && self.ranges[left - 1].1 == start
+            && self.ranges[left - 1].2 == value;
+        if prev_merges {
+            merged_start = self.ranges[left - 1].0;
+            self.ranges[left - 1] = (merged_start, merged_end, value);
+            if next_merges {
+                self.ranges.remove(left);
             }
-            prev_start
         } else {
-            self.ranges.insert(start, (end, value));
-            start
-        };
-
-        if let Some(next_end) = next {
-            if let Some(entry) = self.ranges.get_mut(&merged_start) {
-                entry.0 = next_end;
+            self.ranges.insert(left, (merged_start, merged_end, value));
+            if next_merges {
+                self.ranges.remove(left + 1);
             }
         }
     }
@@ -138,33 +138,88 @@ impl Box64ProtMap {
         }
         self.split_at(start);
         self.split_at(end);
-        let _ = self.ranges.extract_if(start..end, |_, _| true).count();
+        let left = self.lower_bound(start);
+        let right = self.lower_bound(end);
+        self.ranges.drain(left..right);
     }
 
-    /// Valor del intervalo que contiene `addr`, o 0 (como `rb_get`).
-    pub fn get(&self, addr: u64) -> u32 {
-        match self.ranges.range(..=addr).next_back() {
-            Some((_, (end, value))) if *end > addr => *value,
-            _ => 0,
+    /// Valor del intervalo que contiene `addr`, o `V::default()`
+    /// (como `rb_get`, que devuelve 0 si no hay contenedor).
+    pub fn get(&self, addr: u64) -> V {
+        let idx = self.ranges.partition_point(|&(s, _, _)| s <= addr);
+        if idx > 0 {
+            let (_, e, v) = self.ranges[idx - 1];
+            if e > addr {
+                return v;
+            }
         }
+        V::default()
     }
 
     /// Como `rb_get_end`: si `addr` está contenido, `(true, valor, fin)`;
-    /// si no, `(false, 0, siguiente_start)` o `(false, 0, u64::MAX)` si
-    /// no hay siguiente.
-    pub fn get_end(&self, addr: u64) -> (bool, u32, u64) {
-        match self.ranges.range(..=addr).next_back() {
-            Some((_, (end, value))) if *end > addr => return (true, *value, *end),
-            _ => {}
+    /// si no, `(false, default, siguiente_start)` o
+    /// `(false, default, u64::MAX)` si no hay siguiente.
+    pub fn get_end(&self, addr: u64) -> (bool, V, u64) {
+        let idx = self.ranges.partition_point(|&(s, _, _)| s <= addr);
+        if idx > 0 {
+            let (_, e, v) = self.ranges[idx - 1];
+            if e > addr {
+                return (true, v, e);
+            }
         }
-        match self.ranges.range(addr..).next() {
-            Some((&start, _)) => (false, 0, start),
-            None => (false, 0, u64::MAX),
+        match self.ranges.get(idx) {
+            Some(&(s, _, _)) => (false, V::default(), s),
+            None => (false, V::default(), u64::MAX),
+        }
+    }
+
+    /// Start del intervalo más a la izquierda, o 0 si está vacío
+    /// (como `rb_get_leftmost`).
+    pub fn leftmost(&self) -> u64 {
+        self.ranges.first().map(|&(s, _, _)| s).unwrap_or(0)
+    }
+
+    /// Primer hueco libre de `size` bytes en `[start, upper)`, con la
+    /// misma semántica que `rb_find_free_range` (incluido su quirk: el
+    /// primer hueco se devuelve sin alinear; la alineación con
+    /// `align_mask` solo se aplica al saltar intervalos ocupados).
+    pub fn find_free_range(
+        &self,
+        start: u64,
+        upper: u64,
+        size: u64,
+        align_mask: u64,
+    ) -> Option<u64> {
+        if start >= upper || size > upper - start {
+            return None;
+        }
+        let mut cur = start;
+        for &(s, e, _) in self.ranges.iter() {
+            if e <= cur {
+                continue;
+            }
+            if s >= upper {
+                break;
+            }
+            if cur < s && size <= s - cur {
+                return Some(cur);
+            }
+            if cur < e {
+                if e >= upper {
+                    return None;
+                }
+                cur = e.checked_add(align_mask)? & !align_mask;
+            }
+        }
+        if cur < upper && size <= upper - cur {
+            Some(cur)
+        } else {
+            None
         }
     }
 }
 
-impl Default for Box64ProtMap {
+impl<V: Copy + Eq + Default> Default for RangeMap<V> {
     fn default() -> Self {
         Self::new()
     }
@@ -277,6 +332,277 @@ pub unsafe extern "C" fn box64_rust_prot_len(map: *mut Box64ProtMap) -> usize {
     } else {
         // SAFETY: handle válido según el contrato.
         unsafe { &*map }.len()
+    }
+}
+
+/// Mutex reentrante mínimo (spinlock con owner+depth por hilo).
+///
+/// Necesario porque las asignaciones de la std durante una operación
+/// sobre el mapa pueden reentrar en este mismo mapa en el mismo hilo
+/// (Box64 intercepta malloc/free: `free` -> `isGuestHeap` ->
+/// `mapallmem_get`). Un `std::sync::Mutex` se autodeadlockea ahí (visto
+/// en gdb); con Vec plano el estado es válido en todo momento de la
+/// `realloc`, así que la relectura reentrante es segura.
+struct ReentrantMutex<T> {
+    locked: std::sync::atomic::AtomicBool,
+    owner: std::sync::atomic::AtomicU64,
+    depth: std::sync::atomic::AtomicUsize,
+    data: std::cell::UnsafeCell<T>,
+}
+
+// SAFETY: el acceso a `data` está serializado por el spinlock + ownership.
+unsafe impl<T: Send> Send for ReentrantMutex<T> {}
+// SAFETY: ídem; el interior solo se toca con el lock cogido.
+unsafe impl<T: Send> Sync for ReentrantMutex<T> {}
+
+fn current_thread_id() -> u64 {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    thread_local! {
+        static ID: Cell<u64> = const { Cell::new(0) };
+    }
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    ID.with(|cell| {
+        let id = cell.get();
+        if id == 0 {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            cell.set(id);
+            id
+        } else {
+            id
+        }
+    })
+}
+
+struct ReentrantGuard<'a, T> {
+    mutex: &'a ReentrantMutex<T>,
+}
+
+impl<'a, T> ReentrantMutex<T> {
+    fn new(data: T) -> Self {
+        use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
+        ReentrantMutex {
+            locked: AtomicBool::new(false),
+            owner: AtomicU64::new(0),
+            depth: AtomicUsize::new(0),
+            data: std::cell::UnsafeCell::new(data),
+        }
+    }
+
+    fn lock(&self) -> ReentrantGuard<'_, T> {
+        use std::sync::atomic::Ordering;
+        let me = current_thread_id();
+        loop {
+            if self.locked.load(Ordering::Acquire) && self.owner.load(Ordering::Acquire) == me {
+                self.depth.fetch_add(1, Ordering::AcqRel);
+                return ReentrantGuard { mutex: self };
+            }
+            if self
+                .locked
+                .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_ok()
+            {
+                self.owner.store(me, Ordering::Release);
+                self.depth.store(1, Ordering::Release);
+                return ReentrantGuard { mutex: self };
+            }
+            std::hint::spin_loop();
+        }
+    }
+}
+
+impl<T> std::ops::Deref for ReentrantGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: lock cogido por este hilo (owner+depth protegen el acceso).
+        unsafe { &*self.mutex.data.get() }
+    }
+}
+
+impl<T> std::ops::DerefMut for ReentrantGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: lock cogido por este hilo en exclusiva lógica.
+        unsafe { &mut *self.mutex.data.get() }
+    }
+}
+
+impl<T> Drop for ReentrantGuard<'_, T> {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        if self.mutex.depth.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.mutex.owner.store(0, Ordering::Release);
+            self.mutex.locked.store(false, Ordering::Release);
+        }
+    }
+}
+
+/// Handle para `mapallmem` (flags `mem_flag_t` por rango).
+///
+/// A diferencia de `memprot` —todos cuyos accesos en C están bajo
+/// `mutex_prot`—, `mapallmem` tiene lecturas sin lock en C
+/// (`getMmapped`, `isGuestHeap`, `memExist`, walks de debug), una
+/// condición de carrera preexistente en C que en Rust sería UB. Por eso
+/// este handle lleva un mutex reentrante interno: es un lock hoja (nunca se llama
+/// de vuelta a C con él cogido) y el orden de adquisición es siempre
+/// C-mutex → Rust-mutex, sin deadlock posible.
+pub struct Box64AllMemMap {
+    inner: ReentrantMutex<RangeMap<u32>>,
+}
+
+impl Box64AllMemMap {
+    pub fn new() -> Self {
+        Box64AllMemMap {
+            inner: ReentrantMutex::new(RangeMap::new()),
+        }
+    }
+
+    fn lock(&self) -> ReentrantGuard<'_, RangeMap<u32>> {
+        self.inner.lock()
+    }
+}
+
+impl Default for Box64AllMemMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Crea un mapa `mapallmem` vacío.
+///
+/// # Safety (C side)
+/// No recibe punteros; siempre devuelve un handle válido.
+#[no_mangle]
+pub extern "C" fn box64_rust_allmem_new() -> *mut Box64AllMemMap {
+    Box::into_raw(Box::new(Box64AllMemMap::new()))
+}
+
+/// Libera un mapa `mapallmem` (nulo = no-op).
+///
+/// # Safety (C side)
+/// `map` debe ser un puntero de `box64_rust_allmem_new` sin liberar aún.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_allmem_free(map: *mut Box64AllMemMap) {
+    if !map.is_null() {
+        // SAFETY: el contrato garantiza un único `Box` vivo por handle.
+        unsafe { drop(Box::from_raw(map)) };
+    }
+}
+
+/// `rb_set` sobre `mapallmem`. Devuelve 0 si ok, -1 si el mapa es nulo.
+///
+/// # Safety (C side)
+/// `map` debe ser un handle válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_allmem_set(map: *mut Box64AllMemMap, start: u64, end: u64, value: u32) -> c_int {
+    if map.is_null() {
+        return -1;
+    }
+    // SAFETY: handle válido según el contrato.
+    unsafe { &*map }.lock().set(start, end, value);
+    0
+}
+
+/// `rb_unset` sobre `mapallmem`. Devuelve 0 si ok, -1 si el mapa es nulo.
+///
+/// # Safety (C side)
+/// `map` debe ser un handle válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_allmem_unset(map: *mut Box64AllMemMap, start: u64, end: u64) -> c_int {
+    if map.is_null() {
+        return -1;
+    }
+    // SAFETY: handle válido según el contrato.
+    unsafe { &*map }.lock().unset(start, end);
+    0
+}
+
+/// `rb_get` sobre `mapallmem` (0 si nulo o sin contenedor).
+///
+/// # Safety (C side)
+/// `map` debe ser un handle válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_allmem_get(map: *mut Box64AllMemMap, addr: u64) -> u32 {
+    if map.is_null() {
+        return 0;
+    }
+    // SAFETY: handle válido según el contrato.
+    unsafe { &*map }.lock().get(addr)
+}
+
+/// `rb_get_end` sobre `mapallmem` (1 si contenido, 0 si no).
+///
+/// # Safety (C side)
+/// `map` válido o nulo; salidas válidas o nulos.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_allmem_get_end(
+    map: *mut Box64AllMemMap,
+    addr: u64,
+    out_value: *mut u32,
+    out_end: *mut u64,
+) -> c_int {
+    let (found, value, end) = if map.is_null() {
+        (false, 0, u64::MAX)
+    } else {
+        // SAFETY: handle válido según el contrato.
+        unsafe { &*map }.lock().get_end(addr)
+    };
+    // SAFETY: punteros de salida válidos o nulos por contrato.
+    unsafe {
+        if !out_value.is_null() {
+            *out_value = value;
+        }
+        if !out_end.is_null() {
+            *out_end = end;
+        }
+    }
+    found as c_int
+}
+
+/// `rb_get_leftmost` sobre `mapallmem` (0 si nulo o vacío).
+///
+/// # Safety (C side)
+/// `map` debe ser un handle válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_allmem_leftmost(map: *mut Box64AllMemMap) -> u64 {
+    if map.is_null() {
+        0
+    } else {
+        // SAFETY: handle válido según el contrato.
+        unsafe { &*map }.lock().leftmost()
+    }
+}
+
+/// `rb_find_free_range` sobre `mapallmem`: devuelve 1 y escribe el
+/// resultado en `*out_result` si hay hueco, 0 si no.
+///
+/// # Safety (C side)
+/// `map` válido o nulo; `out_result` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_allmem_find_free_range(
+    map: *mut Box64AllMemMap,
+    start: u64,
+    upper: u64,
+    size: u64,
+    align_mask: u64,
+    out_result: *mut u64,
+) -> c_int {
+    let found = if map.is_null() {
+        None
+    } else {
+        // SAFETY: handle válido según el contrato.
+        unsafe { &*map }.lock().find_free_range(start, upper, size, align_mask)
+    };
+    match found {
+        Some(result) => {
+            // SAFETY: puntero de salida válido o nulo por contrato.
+            unsafe {
+                if !out_result.is_null() {
+                    *out_result = result;
+                }
+            }
+            1
+        }
+        None => 0,
     }
 }
 
@@ -431,9 +757,158 @@ mod tests {
         // Invariante: intervalos disjuntos y ordenados (lo garantiza el
         // BTreeMap por start; comprobamos que ninguno se solapa).
         let mut prev_end = 0;
-        for (&s, &(e, _)) in m.ranges.iter() {
+        for &(s, e, _) in m.ranges.iter() {
             assert!(s >= prev_end && e > s, "solape en {:#x}-{:#x}", s, e);
             prev_end = e;
+        }
+    }
+
+    #[test]
+    fn adyacencia_solo_fusiona_con_valor_igual() {
+        // u32 (payload de memprot/mapallmem)
+        let mut m: RangeMap<u32> = RangeMap::new();
+        m.set(0x1000, 0x2000, 1);
+        m.set(0x2000, 0x3000, 2); // distinto valor: NO fusiona
+        assert_eq!(m.len(), 2);
+        m.set(0x2000, 0x3000, 1); // ahora igual que el vecino: fusiona
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.get_end(0x1000), (true, 1, 0x3000));
+
+        // u64 (payload genérico)
+        let mut m: RangeMap<u64> = RangeMap::new();
+        m.set(0, 0x1000, 0xdead_beef);
+        m.set(0x1000, 0x2000, 0xdead_beef);
+        assert_eq!(m.len(), 1);
+        m.set(0x2000, 0x3000, 0xfeed_face);
+        assert_eq!(m.len(), 2);
+
+        // Enum propio (Copy + Eq + Default): fusión por igualdad, no por valor numérico.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+        enum Prot {
+            #[default]
+            None_,
+            R,
+            RW,
+        }
+        let mut m: RangeMap<Prot> = RangeMap::new();
+        m.set(0x0, 0x1000, Prot::R);
+        m.set(0x1000, 0x2000, Prot::RW);
+        assert_eq!(m.len(), 2);
+        m.set(0x1000, 0x2000, Prot::R);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.get(0x800), Prot::R);
+        assert_eq!(m.get(0x8000), Prot::None_);
+    }
+
+    #[test]
+    fn leftmost_y_find_free_range() {
+        let mut m: RangeMap<u32> = RangeMap::new();
+        assert_eq!(m.leftmost(), 0);
+        assert_eq!(m.find_free_range(0x1000, 0x10000, 0x1000, 0xffff), Some(0x1000));
+        m.set(0x1000, 0x3000, 1);
+        m.set(0x5000, 0x6000, 1);
+        assert_eq!(m.leftmost(), 0x1000);
+        // Hueco [0x3000, 0x5000): cabe 0x1000 sin alinear (quirk rb_find_free_range).
+        // Ojo: empezando en 0x1000 (dentro del intervalo ocupado) el hueco
+        // no se encuentra, igual que en C.
+        assert_eq!(m.find_free_range(0x1000, 0x10000, 0x1000, 0xffff), None);
+        assert_eq!(m.find_free_range(0x3000, 0x10000, 0x1000, 0xffff), Some(0x3000));
+        // No cabe antes del siguiente ocupado -> salta alineando (0x6000 -> 0x10000).
+        assert_eq!(m.find_free_range(0x1000, 0x100000, 0x3000, 0xffff), Some(0x10000));
+        // Sin hueco suficiente antes de `upper`.
+        assert_eq!(m.find_free_range(0x1000, 0x7000, 0x3000, 0xffff), None);
+        assert_eq!(m.find_free_range(0x7000, 0x7000, 0x1000, 0xffff), None);
+    }
+
+    #[test]
+    fn guest_16k_subdividido_en_paginas_4k() {
+        // Simula memprot_guest: host de 16 KiB (0x4000) con 4 páginas guest
+        // de 4 KiB (0x1000) cada una, con protecciones distintas por página.
+        let host = 0x4_0000u64;
+        let (start, end) = align_range(host + 0x123, 0x100, 16 * 1024).unwrap();
+        assert_eq!((start, end), (0x4_0000, 0x4_4000));
+
+        let mut guest: RangeMap<u32> = RangeMap::new();
+        guest.set(host, host + 0x1000, 5); // guest page 0
+        guest.set(host + 0x1000, host + 0x2000, 5); // guest page 1: misma -> fusiona
+        guest.set(host + 0x2000, host + 0x3000, 7); // guest page 2: distinta
+        guest.set(host + 0x3000, host + 0x4000, 5); // guest page 3
+        assert_eq!(guest.len(), 3);
+        for i in 0..4u64 {
+            let expected = if i == 2 { 7 } else { 5 };
+            assert_eq!(guest.get(host + i * 0x1000 + 0x800), expected, "guest page {i}");
+        }
+        // Protección uniforme para todo el host: un solo intervalo.
+        guest.set(host, host + 0x4000, 9);
+        assert_eq!(guest.len(), 1);
+        assert_eq!(guest.get_end(host), (true, 9, host + 0x4000));
+        // Quitar las dos páginas centrales deja los bordes.
+        guest.unset(host + 0x1000, host + 0x3000);
+        assert_eq!(guest.len(), 2);
+        assert_eq!(guest.get(host + 0x800), 9);
+        assert_eq!(guest.get(host + 0x1800), 0);
+        assert_eq!(guest.get(host + 0x3800), 9);
+    }
+
+    #[test]
+    fn estres_50000_ops_contra_modelo() {
+        const PAGES: usize = 512;
+        let mut model = [0u32; PAGES];
+        let mut m: RangeMap<u32> = RangeMap::new();
+        let mut state: u64 = 0xa0761d6478bd642f;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for op in 0..50_000u64 {
+            let page = (next() % PAGES as u64) as usize;
+            let count = 1 + (next() % 8) as usize;
+            let last = (page + count).min(PAGES);
+            let start = page as u64 * 0x1000;
+            let end = last as u64 * 0x1000;
+            if next() % 3 == 0 {
+                m.unset(start, end);
+                for p in page..last {
+                    model[p] = 0;
+                }
+            } else {
+                let value = 1 + (next() % 4) as u32;
+                m.set(start, end, value);
+                for p in page..last {
+                    model[p] = value;
+                }
+            }
+            if op % 5000 == 4999 {
+                // Barrido completo periódico: get y get_end contra el modelo.
+                for (i, &expected) in model.iter().enumerate() {
+                    let addr = i as u64 * 0x1000 + 0x800;
+                    assert_eq!(m.get(addr), expected, "op {op} addr {addr:#x}");
+                    let (found, value, end) = m.get_end(addr);
+                    if expected == 0 {
+                        assert!(!found, "op {op} addr {addr:#x} no debería estar contenido");
+                    } else {
+                        assert!(found);
+                        assert_eq!(value, expected);
+                        assert!(end > addr);
+                    }
+                }
+                // Invariantes internos: sin solapes y sin adyacentes
+                // contiguos con igual valor (los separados por un hueco
+                // con el mismo valor son legítimos y no se fusionan).
+                let mut prev_end = 0u64;
+                let mut prev_value: Option<u32> = None;
+                for &(s, e, v) in m.ranges.iter() {
+                    assert!(s >= prev_end && e > s, "solape en {s:#x}-{e:#x}");
+                    assert!(
+                        !(prev_end == s && prev_value == Some(v)),
+                        "contiguos iguales sin fusionar en {s:#x}"
+                    );
+                    prev_end = e;
+                    prev_value = Some(v);
+                }
+            }
         }
     }
 

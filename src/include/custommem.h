@@ -9,6 +9,8 @@ typedef struct box64context_s box64context_t;
 // Never call these while holding mutex_prot: lock order is mutex_mmap -> mutex_prot.
 void lockMmapMutex(void);
 void unlockMmapMutex(void);
+// 1 si el rastreador `mapallmem` está inicializado (backend C o Rust).
+int custommem_mapallmem_active(void);
 
 void* customMalloc(size_t size);
 void* customMalloc32(size_t size);

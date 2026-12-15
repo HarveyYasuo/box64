@@ -11,12 +11,27 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 3
+#define BOX64_RUST_ABI_VERSION 4
 
 /**
- * Mapa de intervalos `[start, end) -> valor` (protección, en la práctica).
+ * Handle para `mapallmem` (flags `mem_flag_t` por rango).
+ *
+ * A diferencia de `memprot` —todos cuyos accesos en C están bajo
+ * `mutex_prot`—, `mapallmem` tiene lecturas sin lock en C
+ * (`getMmapped`, `isGuestHeap`, `memExist`, walks de debug), una
+ * condición de carrera preexistente en C que en Rust sería UB. Por eso
+ * este handle lleva un mutex reentrante interno: es un lock hoja (nunca se llama
+ * de vuelta a C con él cogido) y el orden de adquisición es siempre
+ * C-mutex → Rust-mutex, sin deadlock posible.
  */
-typedef struct Box64ProtMap Box64ProtMap;
+typedef struct Box64AllMemMap Box64AllMemMap;
+
+/**
+ * Mapa genérico de intervalos `[start, end) -> valor` sin solapes.
+ * Dos intervalos adyacentes solo se fusionan si su valor es idéntico
+ * (`val_left == val_right`), igual que `rb_set`.
+ */
+typedef struct RangeMap_u32 RangeMap_u32;
 
 /**
  * Valores enteros/booleanos de las variables `BOX64_*` simples, espejo de
@@ -210,6 +225,11 @@ typedef struct Box64EnvConfig {
 } Box64EnvConfig;
 
 /**
+ * Specialización usada por `memprot` (protecciones `u32`).
+ */
+typedef struct RangeMap_u32 Box64ProtMap;
+
+/**
  * Returns the ABI version of the Rust core (see `BOX64_RUST_ABI_VERSION`).
  *
  * # Safety (C side)
@@ -259,7 +279,7 @@ void box64_rust_load_env_config(struct Box64EnvConfig *out_cfg);
  * Crea un mapa de protecciones vacío. Nunca devuelve nulo en la práctica
  * (`Box::new` aborta si no hay memoria, coherente con `panic = "abort"`).
  */
-struct Box64ProtMap *box64_rust_prot_map_new(void);
+Box64ProtMap *box64_rust_prot_map_new(void);
 
 /**
  * Libera un mapa creado con `box64_rust_prot_map_new` (nulo = no-op).
@@ -267,7 +287,7 @@ struct Box64ProtMap *box64_rust_prot_map_new(void);
  * # Safety (C side)
  * `map` debe ser un puntero de `box64_rust_prot_map_new` sin liberar aún.
  */
-void box64_rust_prot_map_free(struct Box64ProtMap *map);
+void box64_rust_prot_map_free(Box64ProtMap *map);
 
 /**
  * `rb_set` sobre el mapa. Devuelve 0 si ok, -1 si el mapa es nulo.
@@ -275,7 +295,7 @@ void box64_rust_prot_map_free(struct Box64ProtMap *map);
  * # Safety (C side)
  * `map` debe ser un handle válido o nulo.
  */
-int box64_rust_prot_set(struct Box64ProtMap *map, uint64_t start, uint64_t end, uint32_t value);
+int box64_rust_prot_set(Box64ProtMap *map, uint64_t start, uint64_t end, uint32_t value);
 
 /**
  * `rb_unset` sobre el mapa. Devuelve 0 si ok, -1 si el mapa es nulo.
@@ -283,7 +303,7 @@ int box64_rust_prot_set(struct Box64ProtMap *map, uint64_t start, uint64_t end, 
  * # Safety (C side)
  * `map` debe ser un handle válido o nulo.
  */
-int box64_rust_prot_unset(struct Box64ProtMap *map, uint64_t start, uint64_t end);
+int box64_rust_prot_unset(Box64ProtMap *map, uint64_t start, uint64_t end);
 
 /**
  * `rb_get` sobre el mapa (0 si nulo o sin intervalo contenedor).
@@ -291,7 +311,7 @@ int box64_rust_prot_unset(struct Box64ProtMap *map, uint64_t start, uint64_t end
  * # Safety (C side)
  * `map` debe ser un handle válido o nulo.
  */
-uint32_t box64_rust_prot_get(struct Box64ProtMap *map, uint64_t addr);
+uint32_t box64_rust_prot_get(Box64ProtMap *map, uint64_t addr);
 
 /**
  * `rb_get_end` sobre el mapa: devuelve 1 si `addr` está contenido
@@ -302,7 +322,7 @@ uint32_t box64_rust_prot_get(struct Box64ProtMap *map, uint64_t addr);
  * # Safety (C side)
  * `map` válido o nulo; los punteros de salida válidos o nulos.
  */
-int box64_rust_prot_get_end(struct Box64ProtMap *map,
+int box64_rust_prot_get_end(Box64ProtMap *map,
                             uint64_t addr,
                             uint32_t *out_value,
                             uint64_t *out_end);
@@ -313,4 +333,77 @@ int box64_rust_prot_get_end(struct Box64ProtMap *map,
  * # Safety (C side)
  * `map` debe ser un handle válido o nulo.
  */
-uintptr_t box64_rust_prot_len(struct Box64ProtMap *map);
+uintptr_t box64_rust_prot_len(Box64ProtMap *map);
+
+/**
+ * Crea un mapa `mapallmem` vacío.
+ *
+ * # Safety (C side)
+ * No recibe punteros; siempre devuelve un handle válido.
+ */
+struct Box64AllMemMap *box64_rust_allmem_new(void);
+
+/**
+ * Libera un mapa `mapallmem` (nulo = no-op).
+ *
+ * # Safety (C side)
+ * `map` debe ser un puntero de `box64_rust_allmem_new` sin liberar aún.
+ */
+void box64_rust_allmem_free(struct Box64AllMemMap *map);
+
+/**
+ * `rb_set` sobre `mapallmem`. Devuelve 0 si ok, -1 si el mapa es nulo.
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+int box64_rust_allmem_set(struct Box64AllMemMap *map, uint64_t start, uint64_t end, uint32_t value);
+
+/**
+ * `rb_unset` sobre `mapallmem`. Devuelve 0 si ok, -1 si el mapa es nulo.
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+int box64_rust_allmem_unset(struct Box64AllMemMap *map, uint64_t start, uint64_t end);
+
+/**
+ * `rb_get` sobre `mapallmem` (0 si nulo o sin contenedor).
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+uint32_t box64_rust_allmem_get(struct Box64AllMemMap *map, uint64_t addr);
+
+/**
+ * `rb_get_end` sobre `mapallmem` (1 si contenido, 0 si no).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo; salidas válidas o nulos.
+ */
+int box64_rust_allmem_get_end(struct Box64AllMemMap *map,
+                              uint64_t addr,
+                              uint32_t *out_value,
+                              uint64_t *out_end);
+
+/**
+ * `rb_get_leftmost` sobre `mapallmem` (0 si nulo o vacío).
+ *
+ * # Safety (C side)
+ * `map` debe ser un handle válido o nulo.
+ */
+uint64_t box64_rust_allmem_leftmost(struct Box64AllMemMap *map);
+
+/**
+ * `rb_find_free_range` sobre `mapallmem`: devuelve 1 y escribe el
+ * resultado en `*out_result` si hay hueco, 0 si no.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo; `out_result` válido o nulo.
+ */
+int box64_rust_allmem_find_free_range(struct Box64AllMemMap *map,
+                                      uint64_t start,
+                                      uint64_t upper,
+                                      uint64_t size,
+                                      uint64_t align_mask,
+                                      uint64_t *out_result);

@@ -20,7 +20,7 @@
 #endif
 
 typedef void x64emu_t;
-extern void* mapallmem;
+int custommem_mapallmem_active(void);
 extern int box64_is32bits;
 void setProtection(uintptr_t addr, size_t size, uint32_t prot);
 void freeProtection(uintptr_t addr, size_t size);
@@ -40,7 +40,7 @@ EXPORT void* mmap64(void *addr, unsigned long length, int prot, int flags, int f
         ret = box_mmap(addr, length, prot, flags | MAP_32BIT, fd, offset);
     else
         ret = InternalMmap(addr, length, prot, flags, fd, offset);
-    if(ret!=MAP_FAILED && mapallmem)
+    if(ret!=MAP_FAILED && custommem_mapallmem_active())
         setProtection((uintptr_t)ret, length, prot);
     return ret;
 }
@@ -49,7 +49,7 @@ EXPORT void* mmap(void *addr, unsigned long length, int prot, int flags, int fd,
 EXPORT int munmap(void* addr, unsigned long length)
 {
     int ret = InternalMunmap(addr, length);
-    if(!ret && mapallmem) {
+    if(!ret && custommem_mapallmem_active()) {
         freeProtection((uintptr_t)addr, length);
     }
     return ret;

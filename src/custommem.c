@@ -96,10 +96,34 @@ static Box64ProtMap* memprot_rust = NULL;
 #define memprot_get(addr)                  box64_rust_prot_get(memprot_rust, (addr))
 #define memprot_get_end(addr, val, end)    box64_rust_prot_get_end(memprot_rust, (addr), (val), (end))
 #else
-#define memprot_set(start, end, prot)      memprot_set((start), (end), (prot))
-#define memprot_unset(start, end)          memprot_unset((start), (end))
-#define memprot_get(addr)                  memprot_get((addr))
-#define memprot_get_end(addr, val, end)    memprot_get_end((addr), (val), (end))
+#define memprot_set(start, end, prot)      rb_set(memprot, (start), (end), (prot))
+#define memprot_unset(start, end)          rb_unset(memprot, (start), (end))
+#define memprot_get(addr)                  rb_get(memprot, (addr))
+#define memprot_get_end(addr, val, end)    rb_get_end(memprot, (addr), (val), (end))
+#endif
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 3.2 (Rust): `mapallmem` vive en un RangeMap<u32> con mutex interno
+// (hay lecturas C sin lock: getMmapped/isGuestHeap/memExist). El mutex de
+// Rust es hoja y nunca se adquiere antes de adquirirlo que un mutex de C
+// en orden inverso, así que no introduce deadlock.
+static Box64AllMemMap* mapallmem_rust = NULL;
+#define mapallmem_active()                 (mapallmem_rust != NULL)
+#define mapallmem_set(start, end, flag)    box64_rust_allmem_set(mapallmem_rust, (start), (end), (flag))
+#define mapallmem_unset(start, end)        box64_rust_allmem_unset(mapallmem_rust, (start), (end))
+#define mapallmem_get(addr)                box64_rust_allmem_get(mapallmem_rust, (addr))
+#define mapallmem_get_end(addr, val, end)  box64_rust_allmem_get_end(mapallmem_rust, (addr), (val), (end))
+#define mapallmem_leftmost()               box64_rust_allmem_leftmost(mapallmem_rust)
+#define mapallmem_find_free_range(start, upper, size, mask, result) \
+    box64_rust_allmem_find_free_range(mapallmem_rust, (start), (upper), (size), (mask), (result))
+#else
+#define mapallmem_active()                 (mapallmem != NULL)
+#define mapallmem_set(start, end, flag)    rb_set(mapallmem, (start), (end), (flag))
+#define mapallmem_unset(start, end)        rb_unset(mapallmem, (start), (end))
+#define mapallmem_get(addr)                rb_get(mapallmem, (addr))
+#define mapallmem_get_end(addr, val, end)  rb_get_end(mapallmem, (addr), (val), (end))
+#define mapallmem_leftmost()               rb_get_leftmost(mapallmem)
+#define mapallmem_find_free_range(start, upper, size, mask, result) \
+    rb_find_free_range(mapallmem, (start), (upper), (size), (mask), (result))
 #endif
 // guest 4K page permissions for hosts with larger pages.
 static rbtree_t* memprot_guest = NULL;
@@ -127,6 +151,14 @@ typedef enum {
     MEM_GUEST_FLAG = MEM_GUEST
 } mem_flag_t;
 rbtree_t*  mapallmem = NULL;
+int custommem_mapallmem_active(void)
+{
+#ifdef BOX64_WITH_RUST_CORE
+    return mapallmem_rust != NULL;
+#else
+    return mapallmem != NULL;
+#endif
+}
 static rbtree_t*  blockstree = NULL;
 
 #define BTYPE_MAP   1
@@ -765,11 +797,11 @@ void* map128_customMalloc(size_t size, int is32bits)
             testAllBlocks();
             if(BOX64ENV(log)>=LOG_DEBUG) {
                 printf_log(LOG_NONE, "Used 32bits address space map:\n");
-                uintptr_t addr = rb_get_leftmost(mapallmem);
+                uintptr_t addr = mapallmem_leftmost();
                 while(addr<0x100000000LL) {
                     uintptr_t bend;
                     uint32_t val;
-                    if(rb_get_end(mapallmem, addr, &val, &bend))
+                    if(mapallmem_get_end(addr, &val, &bend))
                         printf_log(LOG_NONE, "\t%p - %p\n", (void*)addr, (void*)bend);
                     addr = bend;
                 }
@@ -798,7 +830,7 @@ void* map128_customMalloc(size_t size, int is32bits)
     add_blockstree((uintptr_t)p, (uintptr_t)p+allocsize, i);
     last_block_index = i;
     last_block_index_map128 = i;
-    if(mapallmem) {
+    if(mapallmem_active()) {
         if(setting_prot) {
             // defer the setProtection...
             defered_prot_p = (uintptr_t)p;
@@ -926,7 +958,7 @@ void* map64_customMalloc(size_t size, int is32bits)
     last_block_index = i;
     last_block_index_map64 = i;
 
-    if (mapallmem) {
+    if(mapallmem_active()) {
         if (setting_prot) {
             defered_prot_p    = (uintptr_t)p;
             defered_prot_sz   = allocsize;
@@ -1040,11 +1072,11 @@ void* internal_customMalloc(size_t size, int is32bits)
             testAllBlocks();
             if(BOX64ENV(log)>=LOG_DEBUG) {
                 printf_log(LOG_NONE, "Used 32bits address space map:\n");
-                uintptr_t addr = rb_get_leftmost(mapallmem);
+                uintptr_t addr = mapallmem_leftmost();
                 while(addr<0x100000000LL) {
                     uintptr_t bend;
                     uint32_t val;
-                    if(rb_get_end(mapallmem, addr, &val, &bend))
+                    if(mapallmem_get_end(addr, &val, &bend))
                         printf_log(LOG_NONE, "\t%p - %p\n", (void*)addr, (void*)bend);
                     addr = bend;
                 }
@@ -1071,7 +1103,7 @@ void* internal_customMalloc(size_t size, int is32bits)
     add_blockstree((uintptr_t)p, (uintptr_t)p+allocsize, i);
     last_block_index = i;
     last_block_index_list = i;
-    if(mapallmem) {
+    if(mapallmem_active()) {
         if(setting_prot) {
             // defer the setProtection...
             defered_prot_p = (uintptr_t)p;
@@ -1334,11 +1366,11 @@ void* internal_customMemAligned(size_t align, size_t size, int is32bits)
             testAllBlocks();
             if(1 || BOX64ENV(log)>=LOG_DEBUG) {
                 printf_log(LOG_NONE, "Used 32bits address space map:\n");
-                uintptr_t addr = rb_get_leftmost(mapallmem);
+                uintptr_t addr = mapallmem_leftmost();
                 while(addr<0x100000000LL) {
                     uintptr_t bend;
                     uint32_t val;
-                    if(rb_get_end(mapallmem, addr, &val, &bend))
+                    if(mapallmem_get_end(addr, &val, &bend))
                         printf_log(LOG_NONE, "\t%p - %p (%d)\n", (void*)addr, (void*)bend, val);
                     addr = bend;
                 }
@@ -1383,7 +1415,7 @@ void* internal_customMemAligned(size_t align, size_t size, int is32bits)
     p_blocks[i].maxfree = getMaxFreeBlock(p_blocks[i].block, p_blocks[i].size, p_blocks[i].first);
     mutex_unlock(&mutex_blocks);
     add_blockstree((uintptr_t)p, (uintptr_t)p+allocsize, i);
-    if(mapallmem)
+    if(mapallmem_active())
         setProtection((uintptr_t)p, allocsize, PROT_READ | PROT_WRITE);
     last_block_index = i;
     last_block_index_list = i;
@@ -1440,11 +1472,11 @@ void* box32_dynarec_mmap(size_t size, int fd, off_t offset)
     uintptr_t bend = 0;
     while(bend<0x800000000000LL) {
         uint32_t map_flags = MAP_FIXED | ((fd==-1)?MAP_ANONYMOUS:0) | MAP_PRIVATE;
-        if(rb_get_end(mapallmem, cur, &flag, &bend)) {
+        if(mapallmem_get_end(cur, &flag, &bend)) {
             if(flag == MEM_RESERVED && bend-cur>=size) {
                 void* ret = InternalMmap((void*)cur, size, PROT_READ | PROT_WRITE | PROT_EXEC, map_flags, fd, offset);
                 if(ret!=MAP_FAILED) {
-                    //rb_set(mapallmem, cur, cur+size, MEM_BOX);    // mark as allocated by/for box
+                    //mapallmem_set(cur, cur+size, MEM_BOX);    // mark as allocated by/for box
                 } else
                     printf_log(LOG_INFO, "Error allocating Dynarec memory: %s\n", strerror(errno));
                 cur = cur+size;
@@ -1699,9 +1731,9 @@ void DelMmaplist(mmaplist_t* list)
             if(isReserved) {
                 //rereserve and mark as reserved
                 if(InternalMmap(addr, size, 0, MAP_NORESERVE|MAP_ANONYMOUS|MAP_FIXED, -1, 0)!=MAP_FAILED)
-                    rb_set(mapallmem, (uintptr_t)addr, (uintptr_t)addr+size, MEM_RESERVED);
+                    mapallmem_set((uintptr_t)addr, (uintptr_t)addr+size, MEM_RESERVED);
             } else
-                rb_unset(mapallmem, (uintptr_t)addr, (uintptr_t)addr+size);
+                mapallmem_unset((uintptr_t)addr, (uintptr_t)addr+size);
         }
     box_free(list->chunks);
     box_free(list);
@@ -2763,7 +2795,7 @@ void updateProtection(uintptr_t addr, size_t size, uint32_t prot)
     #ifdef DYNAREC
     int check = BOX64ENV(dynarec);
     #endif
-    //rb_set(mapallmem, cur, cur+size, MEM_ALLOCATED);
+    //mapallmem_set(cur, cur+size, MEM_ALLOCATED);
     while (cur < end) {
         uintptr_t bend;
         uint32_t oprot;
@@ -2831,7 +2863,7 @@ static void setProtection_generic(uintptr_t addr, size_t size, uint32_t prot, me
     size = ALIGN(size);
     if(!prot) {
         LOCK_PROT();
-        rb_set(mapallmem, addr, addr+size, flag);
+        mapallmem_set(addr, addr+size, flag);
         memprot_unset(addr, addr+size);
         UNLOCK_PROT();
     }
@@ -2840,7 +2872,7 @@ static void setProtection_generic(uintptr_t addr, size_t size, uint32_t prot, me
         ++setting_prot;
         uintptr_t cur = ALIGN_DOWN(addr);
         uintptr_t end = ALIGN(cur+size);
-        rb_set(mapallmem, cur, end, flag);
+        mapallmem_set(cur, end, flag);
         memprot_set(cur, end, prot);
         --setting_prot;
         UNLOCK_PROT();
@@ -2855,7 +2887,7 @@ void setProtection(uintptr_t addr, size_t size, uint32_t prot)
     ++setting_prot;
     uintptr_t cur = ALIGN_DOWN(addr);
     uintptr_t end = ALIGN(cur+size);
-    rb_set(mapallmem, cur, end, MEM_ALLOCATED);
+    mapallmem_set(cur, end, MEM_ALLOCATED);
     memprot_set(cur, end, prot);
     --setting_prot;
     UNLOCK_PROT();
@@ -2894,7 +2926,7 @@ void setProtection_elf(uintptr_t addr, size_t size, uint32_t prot)
         setProtection_generic(addr, size, prot, MEM_ELF);
     else {
         LOCK_PROT();
-        rb_set(mapallmem, addr, addr+size, MEM_ELF);
+        mapallmem_set(addr, addr+size, MEM_ELF);
         memprot_unset(addr, addr+size);
         UNLOCK_PROT();
     }
@@ -2924,11 +2956,11 @@ void allocProtection(uintptr_t addr, size_t size, uint32_t prot)
     LOCK_PROT();
     uint32_t val;
     uintptr_t endb;
-    int there = rb_get_end(mapallmem, addr, &val, &endb);
+    int there = mapallmem_get_end(addr, &val, &endb);
     // block is here or absent, no half-block handled..
     if(!there) {
         dynarec_log_prefix(0, LOG_DEBUG, " added\n");
-        rb_set(mapallmem, addr, addr+size, MEM_EXTERNAL);
+        mapallmem_set(addr, addr+size, MEM_EXTERNAL);
     } else
         dynarec_log_prefix(0, LOG_DEBUG, " ignored\n");
     UNLOCK_PROT();
@@ -2958,11 +2990,11 @@ void loadProtectionFromMap()
             uintptr_t endb;
             if(prev!=s) {
                 LOCK_PROT();
-                if(rb_get_end(mapallmem, prev, &val, &endb)) {
+                if(mapallmem_get_end(prev, &val, &endb)) {
                     if(endb>s) endb = s;
                     if(val==MEM_EXTERNAL) {
                         // free the place, it's not longer taken
-                        rb_unset(mapallmem, prev, endb);
+                        mapallmem_unset(prev, endb);
                     }
                 }
                 UNLOCK_PROT();
@@ -3009,7 +3041,7 @@ void freeProtection(uintptr_t addr, size_t size)
     addr = ALIGN_DOWN(addr);
     dynarec_log(LOG_DEBUG, "freeProtection %p:%p\n", (void*)addr, (void*)(addr+size-1));
     LOCK_PROT();
-    rb_unset(mapallmem, addr, addr+size);
+    mapallmem_unset(addr, addr+size);
     memprot_unset(addr, addr+size);
     if (memprot_guest_dyn)
         rb_unset(memprot_guest_dyn, addr, addr + size);
@@ -3081,23 +3113,23 @@ uint32_t getProtection_fast(uintptr_t addr)
 
 int getMmapped(uintptr_t addr)
 {
-    return (rb_get(mapallmem, addr)&MEM_MMAP) == MEM_MMAP;
+    return (mapallmem_get(addr)&MEM_MMAP) == MEM_MMAP;
 }
 
 int isGuestHeap(uintptr_t addr)
 {
-    uint32_t f = rb_get(mapallmem, addr);
+    uint32_t f = mapallmem_get(addr);
     return (f & MEM_GUEST_BIT) || (f == MEM_MMAP);
 }
 
 int getMAllocated(uintptr_t addr)
 {
-    return (rb_get(mapallmem, addr)&MEM_ALLOCATED);
+    return (mapallmem_get(addr)&MEM_ALLOCATED);
 }
 
 int memExist(uintptr_t addr)
 {
-    return rb_get(mapallmem, addr);
+    return mapallmem_get(addr);
 }
 
 #define LOWEST (void*)0x10000
@@ -3249,7 +3281,7 @@ void* find31bitBlockNearHint(void* hint_, size_t size, uintptr_t mask)
     if(!mask) mask = 0xffff;
     int found;
     LOCK_PROT_READ();
-    found = rb_find_free_range(mapallmem, cur, upper, size, mask, &cur);
+    found = mapallmem_find_free_range(cur, upper, size, mask, &cur);
     UNLOCK_PROT_READ();
     if(found)
         return (void*)cur;
@@ -3257,7 +3289,7 @@ void* find31bitBlockNearHint(void* hint_, size_t size, uintptr_t mask)
         return NULL;
     cur = (uintptr_t)LOWEST;
     LOCK_PROT_READ();
-    found = rb_find_free_range(mapallmem, cur, hint, size, mask, &cur);
+    found = mapallmem_find_free_range(cur, hint, size, mask, &cur);
     UNLOCK_PROT_READ();
     if(found)
         return (void*)cur;
@@ -3290,7 +3322,7 @@ void* find47bitBlockNearHint(void* hint, size_t size, uintptr_t mask)
     if(!mask) mask = 0xffff;
     int found;
     LOCK_PROT_READ();
-    found = rb_find_free_range(mapallmem, cur, 0x800000000000LL, size, mask, &cur);
+    found = mapallmem_find_free_range(cur, 0x800000000000LL, size, mask, &cur);
     UNLOCK_PROT_READ();
     if(found)
         return (void*)cur;
@@ -3335,7 +3367,7 @@ int isBlockFree(void* hint, size_t size)
     uintptr_t cur = (uintptr_t)hint;
     int ret = 0;
     LOCK_PROT_READ();
-    if(!rb_get_end(mapallmem, cur, &prot, &bend)) {
+    if(!mapallmem_get_end(cur, &prot, &bend)) {
         if(bend-cur>=size)
             ret = 1;
     }
@@ -3387,7 +3419,7 @@ void preserve_highest32()
     // reserve area close to 0xffffffff too, to avoid roll over on some opcodes...
     void* cur = InternalMmap((void*)(0x100000000LL-65536), 65536, 0, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
     if(cur!=MAP_FAILED && (cur==(void*)(0x100000000LL-65536))) {
-        rb_set(mapallmem, (uintptr_t)cur, (uintptr_t)cur+65536, MEM_RESERVED);
+        mapallmem_set((uintptr_t)cur, (uintptr_t)cur+65536, MEM_RESERVED);
     } else {
         printf_log(LOG_INFO, " Tried to reserve high %p+>%p (%zx)\n", (void*)(0x100000000LL-65536), cur, 65536);
         if(cur!=(void*)(0x100000000LL-65536))
@@ -3413,7 +3445,7 @@ void reverveHigMem32(void)
                 //printf_log(LOG_INFO, " Failed to reserve %zx sized block\n", cur_size);
             cur_size>>=1;
         } else {
-            rb_set(mapallmem, (uintptr_t)cur, (uintptr_t)cur+cur_size, MEM_RESERVED);
+            mapallmem_set((uintptr_t)cur, (uintptr_t)cur+cur_size, MEM_RESERVED);
             //printf_log(LOG_INFO, "Reserved high %p (%zx)\n", cur, cur_size);
         }
     }
@@ -3423,7 +3455,7 @@ void reverveHigMem32(void)
         uint32_t prot;
         uintptr_t bend = start;
         while (bend!=0xffffffffffffffffLL) {
-            if(rb_get_end(mapallmem, start, &prot, &bend)) {
+            if(mapallmem_get_end(start, &prot, &bend)) {
                 printf_log(LOG_NONE, " Reserved: %p - %p (%u)\n", (void*)start, (void*)bend, prot);
             }
             start = bend;
@@ -3448,7 +3480,7 @@ void my_reserveHighMem()
     uintptr_t bend = 0;
     uint32_t prot;
     while (bend!=0xffffffffffffffffLL) {
-        if(!rb_get_end(mapallmem, cur, &prot, &bend)) {
+        if(!mapallmem_get_end(cur, &prot, &bend)) {
             // create a border at 39bits...
             if(cur<(1ULL<<39) && bend>(1ULL<<39))
                 bend = 1ULL<<39;
@@ -3461,7 +3493,7 @@ void my_reserveHighMem()
             void* ret = InternalMmap((void*)cur, bend - cur, 0, MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
             printf_log(LOG_DEBUG, "Reserve %p-%p => %p (%s)\n", (void*)cur, bend, ret, (ret==MAP_FAILED)?strerror(errno):"ok");
             if(ret!=(void*)-1) {
-                rb_set(mapallmem, cur, bend, MEM_RESERVED);
+                mapallmem_set(cur, bend, MEM_RESERVED);
             }
         }
         cur = bend;
@@ -3521,7 +3553,11 @@ void init_custommem_helper(box64context_t* ctx)
 #endif
     pthread_atfork(NULL, NULL, atfork_child_custommem);
     // init mapallmem list
+#ifdef BOX64_WITH_RUST_CORE
+    mapallmem_rust = box64_rust_allmem_new();
+#else
     mapallmem = rbtree_init("mapallmem");
+#endif
     // Load current MMap
     loadProtectionFromMap();
     reserveHighMem();
@@ -3616,8 +3652,13 @@ void fini_custommem_helper(box64context_t *ctx)
     memprot_guest = NULL;
     rbtree_delete(memprot_guest_dyn);
     memprot_guest_dyn = NULL;
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_allmem_free(mapallmem_rust);
+    mapallmem_rust = NULL;
+#else
     rbtree_delete(mapallmem);
     mapallmem = NULL;
+#endif
     rbtree_delete(blockstree);
     blockstree = NULL;
 
@@ -3765,7 +3806,7 @@ EXPORT void* box_mmap(void *addr, size_t length, int prot, int flags, int fd, ss
     #endif
     if(ret!=MAP_FAILED) {
         LOCK_PROT();
-        rb_set(mapallmem, (uintptr_t)ret, ALIGN((uintptr_t)ret + length), MEM_RESERVED);
+        mapallmem_set((uintptr_t)ret, ALIGN((uintptr_t)ret + length), MEM_RESERVED);
         UNLOCK_PROT();
     }
     mutex_unlock(&mutex_mmap);
