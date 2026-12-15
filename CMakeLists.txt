@@ -55,6 +55,9 @@ option(ARM64EC "Set to ON to build Box64EC PE DLL module (no emulation yet)" OFF
 option(BOX64_KDE_PROFILE_PLUGIN "Build the Dolphin/KIO Box64 profile properties plugin when KF5 or KF6 is available" OFF)
 option(BUNDLE_X86_LIBS "Set to ON to download and install the x86 and x86_64 libraries bundle from the latest GitHub release during the install" OFF)
 
+# Rust core (incremental C -> Rust migration, Fase 1) is included after
+# project() below, because it needs CMAKE_SYSTEM_PROCESSOR to be set.
+
 if(TERMUX)
     set(TERMUX_PATH "/data/data/com.termux/files")
     set(ANDROID ON CACHE BOOL "")
@@ -163,6 +166,10 @@ else()
 endif()
 
 project(box64 C ASM)
+
+# Rust core (incremental C -> Rust migration, Fase 1). OFF by default:
+# a plain upstream build does not need Cargo and is unaffected.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Box64RustCore.cmake)
 
 if(LIBBOX64)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -1398,6 +1405,9 @@ add_library(interpreter OBJECT ${INTERPRETER})
 
 add_library(box64_support OBJECT ${BOX64_SUPPORT_SRC})
 add_dependencies(box64_support WRAPPERS)
+if(BOX64_RUST_CORE AND TARGET box64_rust_header)
+    add_dependencies(box64_support box64_rust_header)
+endif()
 if(BOX32)
     add_dependencies(box64_support WRAPPERS32)
 endif()
@@ -1413,6 +1423,9 @@ if(LIBBOX64)
         ${LIBBOX64_WRAPPEDS})
     target_compile_definitions(libbox64_support PRIVATE LIBBOX64)
     add_dependencies(libbox64_support WRAPPERS)
+    if(BOX64_RUST_CORE AND TARGET box64_rust_header)
+        add_dependencies(libbox64_support box64_rust_header)
+    endif()
     if(BOX32)
         add_dependencies(libbox64_support WRAPPERS32)
     endif()
@@ -1434,6 +1447,9 @@ if(LIBBOX64)
         target_link_libraries(libbox64 dynarec)
     endif()
     target_link_libraries(libbox64 interpreter)
+    if(BOX64_RUST_CORE)
+        target_link_libraries(libbox64 box64_rust)
+    endif()
     target_link_options(libbox64 PRIVATE -Wl,--no-as-needed -Wl,--export-dynamic)
     set_target_properties(libbox64 PROPERTIES
         OUTPUT_NAME "box64"
@@ -1471,6 +1487,9 @@ if(NOT NOBOX64)
         target_link_libraries(${BOX64} dynarec)
     endif()
     target_link_libraries(${BOX64} interpreter)
+    if(BOX64_RUST_CORE)
+        target_link_libraries(${BOX64} box64_rust)
+    endif()
 
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MuslCompatLibs.cmake)
 

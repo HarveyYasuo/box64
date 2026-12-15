@@ -1,0 +1,78 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Box64 Rust core — migración incremental C → Rust
+
+Fork personal de aprendizaje. Este trabajo **no** es un PR a upstream
+(`ptitSeb/box64`): su `AGENTS.md`/`CONTRIBUTING.md` no aceptan PRs
+generados predominantemente por IA y exigen disclosure explícito. Si algún
+día se quisiera contribuir algo a upstream, habría que reescribirlo como
+autor humano, declararlo y poder explicar cada línea ante un maintainer.
+
+## Estado
+
+- [x] **Fase 0** — Entorno y baseline: toolchain (`rustup` + targets
+  `x86_64`/`aarch64`, `cmake`, `ninja`, `cbindgen`) y script de medición
+  de memoria (`../../scripts/measure_baseline.sh`).
+- [x] **Fase 1** — Integración híbrida: crate `box64_rust` (`staticlib`,
+  LTO, `panic = "abort"`), enlazado desde CMake tras el flag
+  `BOX64_RUST_CORE` (OFF por defecto), cabecera C generada con `cbindgen`
+  (`src/include/box64_rust.h`) y primera llamada C→Rust visible en
+  `box64 --version` (`src/build_info.c`).
+- [ ] **Fase 2** — Periferia: variables `BOX64_*`, tablas hash, lector ELF.
+- [ ] **Fase 3** — Intérprete x86_64 (`#[repr(C)] x64emu_t`, match de opcodes).
+- [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
+- [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
+
+## Compilar
+
+### Desarrollo en x86_64 (este host)
+
+```sh
+cargo test --manifest-path rust_core/Cargo.toml
+
+mkdir -p build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLD80BITS=1 -DNOALIGN=1 \
+         -DBOX64_RUST_CORE=ON
+cmake --build . -j"$(nproc)"
+./box64 --version   # debe imprimir también "Rust core: ..."
+ctest -j"$(nproc)"  # la suite upstream debe seguir al 100%
+```
+
+Sin Rust (build upstream intacta): omite `-DBOX64_RUST_CORE=ON`.
+
+### ARM64 (objetivo final, Linux)
+
+En una máquina ARM64 nativa:
+
+```sh
+cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBOX64_RUST_CORE=ON
+```
+
+Migración cruzada desde x86_64, solo para verificar que el crate Rust
+compila para ARM64 (aún falta toolchain C cruzado + QEMU):
+
+```sh
+cargo build --release --target aarch64-unknown-linux-gnu \
+      --manifest-path rust_core/Cargo.toml
+```
+
+Android/Termux: todavía no soportado (haría falta el target
+`aarch64-linux-android` con el NDK); el flag lo bloquea con un error claro.
+
+## Cómo añadir una función Rust llamada desde C
+
+1. Escríbela en `rust_core/src/lib.rs` como
+   `#[no_mangle] pub extern "C" fn ...`, sin panics, sin asignaciones en
+   rutas calientes (slices, arrays de pila, `Cow`).
+2. Si su firma cambia de forma incompatible, sube `BOX64_RUST_ABI_VERSION`.
+3. Regenera la cabecera (automático al compilar con `cbindgen` en PATH):
+   `cbindgen --config rust_core/cbindgen.toml --output src/include/box64_rust.h rust_core`
+4. Añade tests unitarios en el propio `lib.rs` y llámala desde C tras
+   `#ifdef BOX64_WITH_RUST_CORE`.
+5. Verifica: `cargo test`, build x86_64 completa y `ctest` al 100%.
+
+## Reglas de oro de RAM (de la hoja de ruta)
+
+- Nada de `String`/`Vec` innecesarios en rutas calientes.
+- Cuidado con los genéricos: la monomorfización duplica código y crece la
+  presión sobre la caché de instrucciones; despacho dinámico fuera de bucles.
+- Árbol de dependencias mínimo: hoy el crate no tiene ninguna dependencia.

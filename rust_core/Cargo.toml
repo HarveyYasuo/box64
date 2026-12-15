@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "box64_rust"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Rust core for Box64 (incremental migration, fase 1: FFI scaffolding)"
+
+[lib]
+name = "box64_rust"
+crate-type = ["staticlib"]
+
+# Release profile tuned for a mobile FFI staticlib: maximum optimization,
+# whole-program LTO, single codegen unit and no unwinding across the C ABI
+# boundary (a panic in Rust aborts instead of unwinding into C frames).
+# The dev profile intentionally keeps panic = "unwind" so `cargo test` works.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dependencies]
+# Deliberately empty for now: every dependency adds compile time, binary
+# size and potential hidden allocations. Add crates only when a migrated
+# module actually needs them.
