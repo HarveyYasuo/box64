@@ -16,6 +16,9 @@
 #include "x64emu.h"
 #include "x64emu_private.h"
 #include "x64run_private.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "x64primop.h"
 #include "x64trace.h"
 #include "x87emu_private.h"
@@ -828,32 +831,71 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
                     GX->f[i] = 1.0f / EX->f[i];
             break;
         case 0x54:                      /* ANDPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_AND, 0);
+#else
             nextop = F8;
             GETEX(0);
             GETGX;
             GX->u128 &= EX->u128;
+#endif
             break;
         case 0x55:                      /* ANDNPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_ANDN, 0);
+#else
             nextop = F8;
             GETEX(0);
             GETGX;
             GX->u128 = (~GX->u128) & EX->u128;
+#endif
             break;
         case 0x56:                      /* ORPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_OR, 0);
+#else
             nextop = F8;
             GETEX(0);
             GETGX;
             for(int i=0; i<4; ++i)
                 GX->ud[i] |= EX->ud[i];
+#endif
             break;
         case 0x57:                      /* XORPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_XOR, 0);
+#else
             nextop = F8;
             GETEX(0);
             GETGX;
             for(int i=0; i<4; ++i)
                 GX->ud[i] ^= EX->ud[i];
+#endif
             break;
-        case 0x58: {                      /* ADDPS Gx, Ex */
+        case 0x58: /* ADDPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            {
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            int oldround = mxcsr_setround(emu);
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_ADDPS, 0);
+            fesetround(oldround);
+            }
+#else
+            {
             nextop = F8;
             GETEX(0);
             GETGX;
@@ -870,8 +912,20 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
             }
             fesetround(oldround);
         }
+#endif
         break;
-        case 0x59: {                      /* MULPS Gx, Ex */
+        case 0x59: /* MULPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            {
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            int oldround = mxcsr_setround(emu);
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_MULPS, 0);
+            fesetround(oldround);
+            }
+#else
+            {
             nextop = F8;
             GETEX(0);
             GETGX;
@@ -888,6 +942,7 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
             }
             fesetround(oldround);
         }
+#endif
         break;
         case 0x5A:                      /* CVTPS2PD Gx, Ex */
             nextop = F8;
@@ -919,7 +974,18 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
             fesetround(oldround);
         }
         break;
-        case 0x5C: {                      /* SUBPS Gx, Ex */
+        case 0x5C: /* SUBPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            {
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            int oldround = mxcsr_setround(emu);
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_SUBPS, 0);
+            fesetround(oldround);
+            }
+#else
+            {
             nextop = F8;
             GETEX(0);
             GETGX;
@@ -936,8 +1002,15 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
             }
             fesetround(oldround);
         }
+#endif
         break;
         case 0x5D:                      /* MINPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_MINPS, 0);
+#else
             nextop = F8;
             GETEX(0);
             GETGX;
@@ -945,8 +1018,20 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
                 if (isnan(GX->f[i]) || isnan(EX->f[i]) || islessequal(EX->f[i], GX->f[i]))
                     GX->f[i] = EX->f[i];
             }
+#endif
             break;
-        case 0x5E: {                      /* DIVPS Gx, Ex */
+        case 0x5E: /* DIVPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            {
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            int oldround = mxcsr_setround(emu);
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_DIVPS, 0);
+            fesetround(oldround);
+            }
+#else
+            {
             nextop = F8;
             GETEX(0);
             GETGX;
@@ -963,8 +1048,15 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
             }
             fesetround(oldround);
         }
+#endif
         break;
         case 0x5F:                      /* MAXPS Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+            nextop = F8;
+            GETEX(0);
+            GETGX;
+            box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_MAXPS, 0);
+#else
             nextop = F8;
             GETEX(0);
             GETGX;
@@ -972,6 +1064,7 @@ uintptr_t Run0F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
                 if (isnan(GX->f[i]) || isnan(EX->f[i]) || isgreaterequal(EX->f[i], GX->f[i]))
                     GX->f[i] = EX->f[i];
             }
+#endif
             break;
         case 0x60:                      /* PUNPCKLBW Gm, Em */
             nextop = F8;

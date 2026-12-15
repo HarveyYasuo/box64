@@ -15,6 +15,9 @@
 #include "x64emu.h"
 #include "x64emu_private.h"
 #include "x64run_private.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "x64primop.h"
 #include "x64trace.h"
 #include "x87emu_private.h"
@@ -302,6 +305,12 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         opcode = F8;
         switch(opcode) {
             case 0x00:  /* PSHUFB */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSHUFB, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -312,8 +321,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                     else
                         GX->ub[i] = eax1.ub[EX->ub[i]&15];
                 }
+#endif
                 break;
             case 0x01:  /* PHADDW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PHADDW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -325,8 +341,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                     for (int i=0; i<4; ++i)
                         GX->sw[4+i] = EX->sw[i*2+0] + EX->sw[i*2+1];
                 }
+#endif
                 break;
             case 0x02:  /* PHADDD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PHADDD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -338,8 +361,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                     GX->sd[2] = EX->sd[0] + EX->sd[1];
                     GX->sd[3] = EX->sd[2] + EX->sd[3];
                 }
+#endif
                 break;
             case 0x03:  /* PHADDSW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PHADDSW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -355,8 +385,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                         GX->sw[4+i] = (tmp32s<-32768)?-32768:((tmp32s>32767)?32767:tmp32s);
                     }
                 }
+#endif
                 break;
             case 0x04:  /* PMADDUBSW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMADDUBSW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -368,8 +405,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                     tmp32s = (int32_t)(GX->ub[i*2+0])*EX->sb[i*2+0] + (int32_t)(GX->ub[i*2+1])*EX->sb[i*2+1];
                     GX->sw[i] = (tmp32s>32767)?32767:((tmp32s<-32768)?-32768:tmp32s);
                 }
+#endif
                 break;
             case 0x05:  /* PHSUBW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PHSUBW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -381,8 +425,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                     for (int i=0; i<4; ++i)
                         GX->sw[4+i] = EX->sw[i*2+0] - EX->sw[i*2+1];
                 }
+#endif
                 break;
             case 0x06:  /* PHSUBD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PHSUBD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -394,8 +445,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                     for (int i=0; i<2; ++i)
                         GX->sd[2+i] = EX->sd[i*2+0] - EX->sd[i*2+1];
                 }
+#endif
                 break;
             case 0x07:  /* PHSUBSW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PHSUBSW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -411,29 +469,57 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                         GX->sw[4+i] = (tmp32s<-32768)?-32768:((tmp32s>32767)?32767:tmp32s);
                     }
                 }
+#endif
                 break;
             case 0x08:  /* PSIGNB Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSIGNB, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for (int i=0; i<16; ++i)
                     GX->sb[i] *= (EX->sb[i]<0)?-1:((EX->sb[i]>0)?1:0);
+#endif
                 break;
             case 0x09:  /* PSIGNW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSIGNW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for (int i=0; i<8; ++i)
                     GX->sw[i] *= (EX->sw[i]<0)?-1:((EX->sw[i]>0)?1:0);
+#endif
                 break;
             case 0x0A:  /* PSIGND Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSIGND, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for (int i=0; i<4; ++i)
                     GX->sd[i] *= (EX->sd[i]<0)?-1:((EX->sd[i]>0)?1:0);
+#endif
                 break;
             case 0x0B:  /* PMULHRSW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMULHRSW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -441,6 +527,7 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                     tmp32s = ((((int32_t)(GX->sw[i])*(int32_t)(EX->sw[i]))>>14) + 1)>>1;
                     GX->uw[i] = tmp32s&0xffff;
                 }
+#endif
                 break;
 
             case 0x10:  /* PBLENDVB Gx, Ex */
@@ -486,86 +573,163 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                 break;
 
             case 0x1C:  /* PABSB Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PABSB, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for (int i=0; i<16; ++i) {
                     GX->ub[i] = abs(EX->sb[i]);
                 }
+#endif
                 break;
             case 0x1D:  /* PABSW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PABSW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for (int i=0; i<8; ++i) {
                     GX->uw[i] = abs(EX->sw[i]);
                 }
+#endif
                 break;
             case 0x1E:  /* PABSD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PABSD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for (int i=0; i<4; ++i) {
                     GX->ud[i] = abs(EX->sd[i]);
                 }
+#endif
                 break;
 
             case 0x20:  /* PMOVSXBW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVSXBW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=7; i>=0; --i)
                     GX->sw[i] = EX->sb[i];
+#endif
                 break;
             case 0x21:  /* PMOVSXBD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX4(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVSXBD, 0);
+#else
                 nextop = F8;
                 GETEX4(0);
                 GETGX;
                 for(int i=3; i>=0; --i)
                     GX->sd[i] = EX->sb[i];
+#endif
                 break;
             case 0x22:  /* PMOVSXBQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX2(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVSXBQ, 0);
+#else
                 nextop = F8;
                 GETEX2(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->sq[i] = EX->sb[i];
+#endif
                 break;
             case 0x23:  /* PMOVSXWD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX8(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVSXWD, 0);
+#else
                 nextop = F8;
                 GETEX8(0);
                 GETGX;
                 for(int i=3; i>=0; --i)
                     GX->sd[i] = EX->sw[i];
+#endif
                 break;
             case 0x24:  /* PMOVSXWQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX4(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVSXWQ, 0);
+#else
                 nextop = F8;
                 GETEX4(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->sq[i] = EX->sw[i];
+#endif
                 break;
             case 0x25:  /* PMOVSXDQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX8(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVSXDQ, 0);
+#else
                 nextop = F8;
                 GETEX8(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->sq[i] = EX->sd[i];
+#endif
                 break;
 
             case 0x28:  /* PMULDQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMULDQ, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 GX->sq[1] = ((int64_t)GX->sd[2])*(int64_t)EX->sd[2];
                 GX->sq[0] = ((int64_t)GX->sd[0])*(int64_t)EX->sd[0];
+#endif
                 break;
             case 0x29:  /* PCMPEQQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPEQQ, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->sq[i] = (GX->sq[i]==EX->sq[i])?-1LL:0LL;
+#endif
                 break;
             case 0x2A:  /* MOVNTDQA Gx, Ex */
                 nextop = F8;
@@ -577,6 +741,12 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                 }
                 break;
             case 0x2B:  /* PACKUSDW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PACKUSDW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
@@ -587,128 +757,241 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
                 else
                     for(int i=0; i<4; ++i)
                         GX->uw[i+4] = (EX->sd[i]<0)?0:((EX->sd[i]>65535)?65535:EX->sd[i]);
+#endif
                 break;
 
             case 0x30: /* PMOVZXBW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVZXBW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=7; i>=0; --i)
                     GX->uw[i] = EX->ub[i];
+#endif
                 break;
             case 0x31: /* PMOVZXBD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX4(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVZXBD, 0);
+#else
                 nextop = F8;
                 GETEX4(0);
                 GETGX;
                 for(int i=3; i>=0; --i)
                     GX->ud[i] = EX->ub[i];
+#endif
                 break;
             case 0x32: /* PMOVZXBQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX2(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVZXBQ, 0);
+#else
                 nextop = F8;
                 GETEX2(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->q[i] = EX->ub[i];
+#endif
                 break;
             case 0x33: /* PMOVZXWD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX8(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVZXWD, 0);
+#else
                 nextop = F8;
                 GETEX8(0);
                 GETGX;
                 for(int i=3; i>=0; --i)
                     GX->ud[i] = EX->uw[i];
+#endif
                 break;
             case 0x34: /* PMOVZXWQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX4(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVZXWQ, 0);
+#else
                 nextop = F8;
                 GETEX4(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->q[i] = EX->uw[i];
+#endif
                 break;
             case 0x35: /* PMOVZXDQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX8(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMOVZXDQ, 0);
+#else
                 nextop = F8;
                 GETEX8(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->q[i] = EX->ud[i];
+#endif
                 break;
 
             case 0x37: /* PCMPGTQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPGTQ, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=1; i>=0; --i)
                     GX->sq[i] = (GX->sq[i]>EX->sq[i])?-1LL:0LL;
+#endif
                 break;
             case 0x38:  /* PMINSB Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMINSB, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<16; ++i)
                     if(GX->sb[i]>EX->sb[i])
                         GX->sb[i] = EX->sb[i];
+#endif
                 break;
             case 0x39:  /* PMINSD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMINSD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<4; ++i)
                     if(GX->sd[i]>EX->sd[i])
                         GX->sd[i] = EX->sd[i];
+#endif
                 break;
             case 0x3A:  /* PMINUW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMINUW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<8; ++i)
                     if(GX->uw[i]>EX->uw[i])
                         GX->uw[i] = EX->uw[i];
+#endif
                 break;
             case 0x3B:  /* PMINUD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMINUD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<4; ++i)
                     if(GX->ud[i]>EX->ud[i])
                         GX->ud[i] = EX->ud[i];
+#endif
                 break;
             case 0x3C:  /* PMAXSB Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMAXSB, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<16; ++i)
                     if(GX->sb[i]<EX->sb[i])
                         GX->sb[i] = EX->sb[i];
+#endif
                 break;
             case 0x3D:  /* PMAXSD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMAXSD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<4; ++i)
                     if(GX->sd[i]<EX->sd[i])
                         GX->sd[i] = EX->sd[i];
+#endif
                 break;
             case 0x3E:  /* PMAXUW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMAXUW, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<8; ++i)
                     if(GX->uw[i]<EX->uw[i])
                         GX->uw[i] = EX->uw[i];
+#endif
                 break;
             case 0x3F:  /* PMAXUD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMAXUD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<4; ++i)
                     if(GX->ud[i]<EX->ud[i])
                         GX->ud[i] = EX->ud[i];
+#endif
                 break;
             case 0x40:  /* PMULLD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+                nextop = F8;
+                GETEX(0);
+                GETGX;
+                box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMULLD, 0);
+#else
                 nextop = F8;
                 GETEX(0);
                 GETGX;
                 for(int i=0; i<4; ++i)
                     GX->ud[i] *= EX->ud[i];
+#endif
                 break;
             case 0x41:  /* PHMINPOSUW Gx, Ex */
                 nextop = F8;
@@ -1371,34 +1654,73 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
     break;
 
     case 0x54:                      /* ANDPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_AND, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] &= EX->q[0];
         GX->q[1] &= EX->q[1];
+#endif
         break;
     case 0x55:                      /* ANDNPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_ANDN, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] = (~GX->q[0]) & EX->q[0];
         GX->q[1] = (~GX->q[1]) & EX->q[1];
+#endif
         break;
     case 0x56:                      /* ORPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_OR, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] |= EX->q[0];
         GX->q[1] |= EX->q[1];
+#endif
         break;
     case 0x57:                      /* XORPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_XOR, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] ^= EX->q[0];
         GX->q[1] ^= EX->q[1];
+#endif
         break;
-    case 0x58: {                      /* ADDPD Gx, Ex */
+    case 0x58: /* ADDPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        {
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        int oldround = mxcsr_setround(emu);
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_ADDPD, 0);
+        fesetround(oldround);
+        }
+#else
+        {
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1415,8 +1737,20 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         }
         fesetround(oldround);
     }
+#endif
     break;
-    case 0x59: {                      /* MULPD Gx, Ex */
+    case 0x59: /* MULPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        {
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        int oldround = mxcsr_setround(emu);
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_MULPD, 0);
+        fesetround(oldround);
+        }
+#else
+        {
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1433,6 +1767,7 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         }
         fesetround(oldround);
     }
+#endif
     break;
     case 0x5A: {                      /* CVTPD2PS Gx, Ex */
         nextop = F8;
@@ -1492,7 +1827,18 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             }
         }
         break;
-    case 0x5C: {                      /* SUBPD Gx, Ex */
+    case 0x5C: /* SUBPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        {
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        int oldround = mxcsr_setround(emu);
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_SUBPD, 0);
+        fesetround(oldround);
+        }
+#else
+        {
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1509,8 +1855,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         }
         fesetround(oldround);
     }
+#endif
     break;
     case 0x5D:                      /* MINPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_MINPD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1518,8 +1871,20 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             GX->d[0] = EX->d[0];
         if (isnan(GX->d[1]) || isnan(EX->d[1]) || islessequal(EX->d[1], GX->d[1]))
             GX->d[1] = EX->d[1];
+#endif
         break;
-    case 0x5E: {                      /* DIVPD Gx, Ex */
+    case 0x5E: /* DIVPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        {
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        int oldround = mxcsr_setround(emu);
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_DIVPD, 0);
+        fesetround(oldround);
+        }
+#else
+        {
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1536,8 +1901,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         }
         fesetround(oldround);
     }
+#endif
     break;
     case 0x5F:                      /* MAXPD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_MAXPD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1545,8 +1917,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             GX->d[0] = EX->d[0];
         if (isnan(GX->d[1]) || isnan(EX->d[1]) || isgreaterequal(EX->d[1], GX->d[1]))
             GX->d[1] = EX->d[1];
+#endif
         break;
     case 0x60:  /* PUNPCKLBW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKLBW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1554,8 +1933,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             GX->ub[2 * i] = GX->ub[i];
             GX->ub[2 * i + 1] = EX->ub[i];
         }
+#endif
         break;
     case 0x61:  /* PUNPCKLWD Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKLWD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1563,16 +1949,30 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             GX->uw[2 * i] = GX->uw[i];
             GX->uw[2 * i + 1] = EX->uw[i];
         }
+#endif
         break;
     case 0x62:  /* PUNPCKLDQ Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKLDQ, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->ud[3] = EX->ud[1];
         GX->ud[2] = GX->ud[1];
         GX->ud[1] = EX->ud[0];
+#endif
         break;
     case 0x63:  /* PACKSSWB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PACKSSWB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1586,29 +1986,57 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             for(int i=0; i<8; ++i)
                 GX->sb[8+i] = (EX->sw[i]<-128)?-128:((EX->sw[i]>127)?127:EX->sw[i]);
         }
+#endif
         break;
     case 0x64:  /* PCMPGTB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPGTB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<16; ++i)
             GX->ub[i] = (GX->sb[i]>EX->sb[i])?0xFF:0x00;
+#endif
         break;
     case 0x65:  /* PCMPGTW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPGTW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<8; ++i)
             GX->uw[i] = (GX->sw[i]>EX->sw[i])?0xFFFF:0x0000;
+#endif
         break;
     case 0x66:  /* PCMPGTD Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPGTD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<4; ++i)
             GX->ud[i] = (GX->sd[i]>EX->sd[i])?0xFFFFFFFF:0x00000000;
+#endif
         break;
     case 0x67:  /* PACKUSWB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PACKUSWB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1622,8 +2050,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             for(int i=0; i<8; ++i)
                 GX->ub[8+i] = (EX->sw[i]<0)?0:((EX->sw[i]>0xff)?0xff:EX->sw[i]);
         }
+#endif
         break;
     case 0x68:  /* PUNPCKHBW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKHBW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1631,8 +2066,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             GX->ub[2 * i] = GX->ub[i + 8];
             GX->ub[2 * i + 1] = EX->ub[i + 8];
         }
+#endif
         break;
     case 0x69:  /* PUNPCKHWD Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKHWD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1640,8 +2082,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             GX->uw[2 * i] = GX->uw[i + 4];
             GX->uw[2 * i + 1] = EX->uw[i + 4];
         }
+#endif
         break;
     case 0x6A:  /* PUNPCKHDQ Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKHDQ, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1650,8 +2099,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         GX->ud[1] = EX->ud[2];
         GX->ud[2] = GX->ud[3];
         GX->ud[3] = EX->ud[3];
+#endif
         break;
     case 0x6B:  /* PACKSSDW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PACKSSDW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -1665,19 +2121,34 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             for(int i=0; i<4; ++i)
                 GX->sw[4+i] = (EX->sd[i]<-32768)?-32768:((EX->sd[i]>32767)?32767:EX->sd[i]);
         }
+#endif
         break;
     case 0x6C:  /* PUNPCKLQDQ Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKLQDQ, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[1] = EX->q[0];
+#endif
         break;
     case 0x6D:  /* PUNPCKHQDQ Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PUNPCKHQDQ, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] = GX->q[1];
         GX->q[1] = EX->q[1];
+#endif
         break;
     case 0x6E:                      /* MOVD Gx, Ed */
         nextop = F8;
@@ -1697,6 +2168,13 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         GX->q[1] = EX->q[1];
         break;
     case 0x70:  /* PSHUFD Gx,Ex,Ib */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(1);
+        GETGX;
+        tmp8u = F8;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSHUFD, tmp8u);
+#else
         nextop = F8;
         GETEX(1);
         GETGX;
@@ -1704,6 +2182,7 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         if(EX==GX) {eax1 = *GX; EX = &eax1;}   // copy is needed
         for (int i=0; i<4; ++i)
             GX->ud[i] = EX->ud[(tmp8u>>(i*2))&3];
+#endif
         break;
     case 0x71:  /* GRP */
         nextop = F8;
@@ -1796,25 +2275,46 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         }
         break;
     case 0x74:  /* PCMPEQB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPEQB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<16; ++i)
             GX->ub[i] = (GX->ub[i]==EX->ub[i])?0xff:0;
+#endif
         break;
     case 0x75:  /* PCMPEQW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPEQW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<8; ++i)
             GX->uw[i] = (GX->uw[i]==EX->uw[i])?0xffff:0;
+#endif
         break;
     case 0x76:  /* PCMPEQD Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PCMPEQD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<4; ++i)
             GX->ud[i] = (GX->ud[i]==EX->ud[i])?0xffffffff:0;
+#endif
         break;
     
     case 0x78:  /* EXTRQ Ex, ib, ib */
@@ -2457,6 +2957,12 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
     }
     break;
     case 0xD1:  /* PSRLW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSRLW_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2464,8 +2970,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             {GX->q[0] = GX->q[1] = 0;}
         else
             {tmp8u=EX->ub[0]; for (int i=0; i<8; ++i) GX->uw[i] >>= tmp8u;}
+#endif
         break;
     case 0xD2:  /* PSRLD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSRLD_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2473,8 +2986,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             {GX->q[0] = GX->q[1] = 0;}
         else
             {tmp8u=EX->ub[0]; for (int i=0; i<4; ++i) GX->ud[i] >>= tmp8u;}
+#endif
         break;
     case 0xD3:  /* PSRLQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSRLQ_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2482,15 +3002,29 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             {GX->q[0] = GX->q[1] = 0;}
         else
             {tmp8u=EX->ub[0]; for (int i=0; i<2; ++i) GX->q[i] >>= tmp8u;}
+#endif
         break;
     case 0xD4:  /* PADDQ Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDQ, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->sq[0] += EX->sq[0];
         GX->sq[1] += EX->sq[1];
+#endif
         break;
     case 0xD5:  /* PMULLW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMULLW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2498,6 +3032,7 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp32s = (int32_t)GX->sw[i] * EX->sw[i];
             GX->sw[i] = tmp32s&0xffff;
         }
+#endif
         break;
     case 0xD6:                      /* MOVQ Ex,Gx */
         nextop = F8;
@@ -2520,6 +3055,12 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             return 0;
         break;
     case 0xD8:  /* PSUBUSB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBUSB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2527,8 +3068,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp16s = (int16_t)GX->ub[i] - EX->ub[i];
             GX->ub[i] = (tmp16s<0)?0:tmp16s;
         }
+#endif
         break;
     case 0xD9:  /* PSUBUSW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBUSW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2536,22 +3084,43 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp32s = (int32_t)GX->uw[i] - EX->uw[i];
             GX->uw[i] = (tmp32s<0)?0:tmp32s;
         }
+#endif
         break;
     case 0xDA:  /* PMINUB Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMINUB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<16; ++i)
             if(EX->ub[i]<GX->ub[i]) GX->ub[i] = EX->ub[i];
+#endif
         break;
     case 0xDB:  /* PAND Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_AND, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] &= EX->q[0];
         GX->q[1] &= EX->q[1];
+#endif
         break;
     case 0xDC:  /* PADDUSB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDUSB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2559,8 +3128,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp16s = (int16_t)GX->ub[i] + EX->ub[i];
             GX->ub[i] = (tmp16s>255)?255:tmp16s;
         }
+#endif
         break;
     case 0xDD:  /* PADDUSW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDUSW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2568,52 +3144,101 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp32s = (int32_t)GX->uw[i] + EX->uw[i];
             GX->uw[i] = (tmp32s>65535)?65535:tmp32s;
         }
+#endif
         break;
     case 0xDE:  /* PMAXUB Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMAXUB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<16; ++i)
             if(EX->ub[i]>GX->ub[i]) GX->ub[i] = EX->ub[i];
+#endif
         break;
     case 0xDF:  /* PANDN Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_ANDN, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] = (~(GX->q[0])) & EX->q[0];
         GX->q[1] = (~(GX->q[1])) & EX->q[1];
+#endif
         break;
     case 0xE0:  /* PAVGB Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PAVGB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<16; ++i)
             GX->ub[i] = ((uint16_t)GX->ub[i] + EX->ub[i] + 1)>>1;
+#endif
         break;
     case 0xE1:  /* PSRAW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSRAW_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         tmp8u=(EX->q[0]>15)?15:EX->ub[0];
         for (int i=0; i<8; ++i)
             GX->sw[i] >>= tmp8u;
+#endif
         break;
     case 0xE2:  /* PSRAD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSRAD_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         tmp8u=(EX->q[0]>31)?31:EX->ub[0];
         for (int i=0; i<4; ++i)
             GX->sd[i] >>= tmp8u;
+#endif
         break;
     case 0xE3:  /* PAVGW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PAVGW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<8; ++i)
             GX->uw[i] = ((uint32_t)GX->uw[i] + EX->uw[i] + 1)>>1;
+#endif
         break;
     case 0xE4:  /* PMULHUW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMULHUW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2621,8 +3246,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp32u = (uint32_t)GX->uw[i] * EX->uw[i];
             GX->uw[i] = (tmp32u>>16)&0xffff;
         }
+#endif
         break;
     case 0xE5:  /* PMULHW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMULHW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2630,6 +3262,7 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp32s = (int32_t)GX->sw[i] * EX->sw[i];
             GX->uw[i] = (tmp32s>>16)&0xffff;
         }
+#endif
         break;
     case 0xE6:  /* CVTTPD2DQ Gx, Ex */
         nextop = F8;
@@ -2657,6 +3290,12 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         }
         break;
     case 0xE8:  /* PSUBSB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBSB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2664,8 +3303,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp16s = (int16_t)GX->sb[i] - EX->sb[i];
             GX->sb[i] = (tmp16s<-128)?-128:((tmp16s>127)?127:tmp16s);
         }
+#endif
         break;
     case 0xE9:  /* PSUBSW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBSW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2673,22 +3319,43 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp32s = (int32_t)GX->sw[i] - EX->sw[i];
             GX->sw[i] = (tmp32s>32767)?32767:((tmp32s<-32768)?-32768:tmp32s);
         }
+#endif
         break;
     case 0xEA:  /* PMINSW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMINSW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<8; ++i)
             GX->sw[i] = (GX->sw[i]<EX->sw[i])?GX->sw[i]:EX->sw[i];
+#endif
         break;
     case 0xEB:  /* POR Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_OR, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] |= EX->q[0];
         GX->q[1] |= EX->q[1];
+#endif
         break;
     case 0xEC:  /* PADDSB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDSB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2696,8 +3363,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp16s = (int16_t)GX->sb[i] + EX->sb[i];
             GX->sb[i] = (tmp16s>127)?127:((tmp16s<-128)?-128:tmp16s);
         }
+#endif
         break;
     case 0xED:  /* PADDSW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDSW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2705,23 +3379,44 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             tmp32s = (int32_t)GX->sw[i] + EX->sw[i];
             GX->sw[i] = (tmp32s>32767)?32767:((tmp32s<-32768)?-32768:tmp32s);
         }
+#endif
         break;
     case 0xEE:  /* PMAXSW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMAXSW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<8; ++i)
             GX->sw[i] = (GX->sw[i]>EX->sw[i])?GX->sw[i]:EX->sw[i];
+#endif
         break;
     case 0xEF:                      /* PXOR Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_XOR, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[0] ^= EX->q[0];
         GX->q[1] ^= EX->q[1];
+#endif
         break;
 
     case 0xF1:  /* PSLLW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSLLW_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2729,8 +3424,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             {GX->q[0] = GX->q[1] = 0;}
         else
             {tmp8u=EX->ub[0]; for (int i=0; i<8; ++i) GX->uw[i] <<= tmp8u;}
+#endif
         break;
     case 0xF2:  /* PSLLD Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSLLD_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2738,8 +3440,15 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             {GX->q[0] = GX->q[1] = 0;}
         else
             {tmp8u=EX->ub[0]; for (int i=0; i<4; ++i) GX->ud[i] <<= tmp8u;}
+#endif
         break;
     case 0xF3:  /* PSLLQ Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSLLQ_XMM, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2747,22 +3456,43 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
             {GX->q[0] = GX->q[1] = 0;}
         else
             {tmp8u=EX->ub[0]; for (int i=0; i<2; ++i) GX->q[i] <<= tmp8u;}
+#endif
         break;
     case 0xF4:  /* PMULUDQ Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMULUDQ, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->q[1] = (uint64_t)EX->ud[2]*GX->ud[2];
         GX->q[0] = (uint64_t)EX->ud[0]*GX->ud[0];
+#endif
         break;
     case 0xF5:  /* PMADDWD Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PMADDWD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for (int i=0; i<4; ++i)
             GX->sd[i] = (int32_t)(GX->sw[i*2+0])*EX->sw[i*2+0] + (int32_t)(GX->sw[i*2+1])*EX->sw[i*2+1];
+#endif
         break;
     case 0xF6:  /* PSADBW Gx, Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSADBW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2774,6 +3504,7 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         for (int i=8; i<16; ++i)
             tmp32u += (GX->ub[i]>EX->ub[i])?(GX->ub[i] - EX->ub[i]):(EX->ub[i] - GX->ub[i]);
         GX->q[1] = tmp32u;
+#endif
         break;
     case 0xF7:  /* MASKMOVDQU Gx, Ex */
         nextop = F8;
@@ -2786,20 +3517,40 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         }
         break;
     case 0xF8:  /* PSUBB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<16; ++i)
             GX->sb[i] -= EX->sb[i];
+#endif
         break;
     case 0xF9:  /* PSUBW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<8; ++i)
             GX->sw[i] -= EX->sw[i];
+#endif
         break;
     case 0xFA:  /* PSUBD Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2807,29 +3558,57 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         GX->sd[1] -= EX->sd[1];
         GX->sd[2] -= EX->sd[2];
         GX->sd[3] -= EX->sd[3];
+#endif
         break;
     case 0xFB:  /* PSUBQ Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSUBQ, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         GX->sq[0] -= EX->sq[0];
         GX->sq[1] -= EX->sq[1];
+#endif
         break;
     case 0xFC:  /* PADDB Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDB, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<16; ++i)
             GX->sb[i] += EX->sb[i];
+#endif
         break;
     case 0xFD:  /* PADDW Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDW, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
         for(int i=0; i<8; ++i)
             GX->sw[i] += EX->sw[i];
+#endif
         break;
     case 0xFE:  /* PADDD Gx,Ex */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(0);
+        GETGX;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PADDD, 0);
+#else
         nextop = F8;
         GETEX(0);
         GETGX;
@@ -2837,6 +3616,7 @@ uintptr_t Run660F(x64emu_t *emu, rex_t rex, uintptr_t addr)
         GX->sd[1] += EX->sd[1];
         GX->sd[2] += EX->sd[2];
         GX->sd[3] += EX->sd[3];
+#endif
         break;
 
     default:

@@ -15,6 +15,9 @@
 #include "x64emu.h"
 #include "x64emu_private.h"
 #include "x64run_private.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "x64primop.h"
 #include "x64trace.h"
 #include "x87emu_private.h"
@@ -373,6 +376,13 @@ uintptr_t RunF30F(x64emu_t *emu, rex_t rex, uintptr_t addr, int* step)
         memcpy(GX, EX, 16);    // unaligned...
         break;
     case 0x70:  /* PSHUFHW Gx, Ex, Ib */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        GETEX(1);
+        GETGX;
+        tmp8u = F8;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSHUFHW, tmp8u);
+#else
         nextop = F8;
         GETEX(1);
         GETGX;
@@ -386,6 +396,7 @@ uintptr_t RunF30F(x64emu_t *emu, rex_t rex, uintptr_t addr, int* step)
                 GX->uw[4+i] = EX->uw[4+((tmp8u>>(i*2))&3)];
             GX->q[0] = EX->q[0];
         }
+#endif
         break;
 
     case 0x7E:  /* MOVQ Gx, Ex */

@@ -89,6 +89,15 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   `GetEA{,32,32_16}` y los selectores de registro `GetE*/GetG*` quedan en
   C (delegan en el núcleo migrado). Verificado con `BOX64_DYNAREC=0`:
   `ctest` 60/60 en ambas builds y ambos modos.
+- [x] **Fase 6.4** — Núcleo SIMD SSE2/SSSE3/SSE4.1 (`simd_sse2.rs`, ABI 12):
+  118 casos de `x64run660f.c`/`x64run0f.c` (aritmética entera y saturada,
+  multiplicaciones, pack/unpack, shuffles, shifts por XMM, PSHUFB, PABS,
+  PMOVSX/ZX, PHADD/PHSUB, float PD y PS) más `PSHUFHW`/`PSHUFLW` de los
+  ficheros F2/F3, vía un único despachador FFI por instrucción (el llamante
+  C resuelve operandos y redondeo MXCSR; en SSE puro solo se escriben los
+  128 bits bajos, preservando el resto de YMM). FP con la canonización NaN
+  exacta de C y MIN/MAX devolviendo el segundo operando ante NaN. Los
+  shortcuts `GX==EX` de PHADD/PHSUB/PACK de C se replican por paridad.
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
@@ -213,6 +222,11 @@ semanas anteriores de mediciones). La condición de rango de
 `GetSymbolName` se porta tal cual de C (`offs >= addr && offs+sz < addr`,
 insatisfactible en la práctica) para no cambiar comportamiento en esta
 fase; corregirla sería un cambio de comportamiento aparte.
+
+**Fase 6.4:** `ctest` 60/60 en ambas builds y ambos modos (`DYNAREC=0`
+incluido). Estrés: CPU user plain 0,08 s vs Rust 0,17 s en la muestra
+(alternando se solapan con las tandas previas); RSS máx plain 116 764 KiB
+vs Rust 130 088 KiB en esta pasada (los rangos históricos se solapan).
 
 ## Compilar
 

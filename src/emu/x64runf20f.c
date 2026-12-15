@@ -15,6 +15,9 @@
 #include "x64emu.h"
 #include "x64emu_private.h"
 #include "x64run_private.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "x64primop.h"
 #include "x64trace.h"
 #include "x87emu_private.h"
@@ -314,6 +317,13 @@ uintptr_t RunF20F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
         break;
 
     case 0x70:  /* PSHUFLW Gx, Ex, Ib */
+#ifdef BOX64_WITH_RUST_CORE
+        nextop = F8;
+        _GETEX(1);
+        GETGX;
+        tmp8u = F8;
+        box64_rust_sse2_binop((uint8_t*)opgx, (const uint8_t*)opex, BOX64_SSE2_OP_PSHUFLW, tmp8u);
+#else
         nextop = F8;
         _GETEX(1);
         GETGX;
@@ -327,6 +337,7 @@ uintptr_t RunF20F(x64emu_t *emu, rex_t rex, uintptr_t addr, int *step)
                 GX->uw[i] = EX->uw[(tmp8u>>(i*2))&3];
             GX->q[1] = EX->q[1];
         }
+#endif
         break;
 
     case 0x78:  /* INSERTQ Gx, Ex, ib, ib */

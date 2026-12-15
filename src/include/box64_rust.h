@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 11
+#define BOX64_RUST_ABI_VERSION 12
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -60,6 +60,230 @@
  * `ERR_DIVBY0` (x64emu_private.h): se fija en `emu.error`, sin señal inmediata.
  */
 #define ERR_DIVBY0 2
+
+#define BOX64_SSE2_OP_PMOVSXBW 1
+
+#define BOX64_SSE2_OP_PMOVZXBW 2
+
+#define BOX64_SSE2_OP_PMOVSXWD 3
+
+#define BOX64_SSE2_OP_PMOVZXWD 4
+
+#define BOX64_SSE2_OP_PMOVSXDQ 5
+
+#define BOX64_SSE2_OP_PMOVZXDQ 6
+
+#define BOX64_SSE2_OP_PMOVSXBD 7
+
+#define BOX64_SSE2_OP_PMOVZXBD 8
+
+#define BOX64_SSE2_OP_PMOVSXWQ 9
+
+#define BOX64_SSE2_OP_PMOVZXWQ 10
+
+#define BOX64_SSE2_OP_PMOVSXBQ 11
+
+#define BOX64_SSE2_OP_PMOVZXBQ 12
+
+#define BOX64_SSE2_OP_AND 13
+
+#define BOX64_SSE2_OP_OR 14
+
+#define BOX64_SSE2_OP_XOR 15
+
+#define BOX64_SSE2_OP_ANDN 16
+
+#define BOX64_SSE2_OP_ADDPD 17
+
+#define BOX64_SSE2_OP_SUBPD 18
+
+#define BOX64_SSE2_OP_MULPD 19
+
+#define BOX64_SSE2_OP_DIVPD 20
+
+#define BOX64_SSE2_OP_MINPD 21
+
+#define BOX64_SSE2_OP_MAXPD 22
+
+#define BOX64_SSE2_OP_ADDPS 23
+
+#define BOX64_SSE2_OP_SUBPS 24
+
+#define BOX64_SSE2_OP_MULPS 25
+
+#define BOX64_SSE2_OP_DIVPS 26
+
+#define BOX64_SSE2_OP_MINPS 27
+
+#define BOX64_SSE2_OP_MAXPS 28
+
+#define BOX64_SSE2_OP_PADDB 29
+
+#define BOX64_SSE2_OP_PADDW 30
+
+#define BOX64_SSE2_OP_PADDD 31
+
+#define BOX64_SSE2_OP_PADDQ 32
+
+#define BOX64_SSE2_OP_PSUBB 33
+
+#define BOX64_SSE2_OP_PSUBW 34
+
+#define BOX64_SSE2_OP_PSUBD 35
+
+#define BOX64_SSE2_OP_PSUBQ 36
+
+#define BOX64_SSE2_OP_PADDSB 37
+
+#define BOX64_SSE2_OP_PADDSW 38
+
+#define BOX64_SSE2_OP_PADDUSB 39
+
+#define BOX64_SSE2_OP_PADDUSW 40
+
+#define BOX64_SSE2_OP_PSUBSB 41
+
+#define BOX64_SSE2_OP_PSUBSW 42
+
+#define BOX64_SSE2_OP_PSUBUSB 43
+
+#define BOX64_SSE2_OP_PSUBUSW 44
+
+#define BOX64_SSE2_OP_PMINUB 45
+
+#define BOX64_SSE2_OP_PMAXUB 46
+
+#define BOX64_SSE2_OP_PMINSW 47
+
+#define BOX64_SSE2_OP_PMAXSW 48
+
+#define BOX64_SSE2_OP_PMINSB 49
+
+#define BOX64_SSE2_OP_PMAXSB 50
+
+#define BOX64_SSE2_OP_PMINSD 51
+
+#define BOX64_SSE2_OP_PMAXSD 52
+
+#define BOX64_SSE2_OP_PMINUW 53
+
+#define BOX64_SSE2_OP_PMAXUW 54
+
+#define BOX64_SSE2_OP_PMINUD 55
+
+#define BOX64_SSE2_OP_PMAXUD 56
+
+#define BOX64_SSE2_OP_PCMPEQB 57
+
+#define BOX64_SSE2_OP_PCMPEQW 58
+
+#define BOX64_SSE2_OP_PCMPEQD 59
+
+#define BOX64_SSE2_OP_PCMPEQQ 60
+
+#define BOX64_SSE2_OP_PCMPGTB 61
+
+#define BOX64_SSE2_OP_PCMPGTW 62
+
+#define BOX64_SSE2_OP_PCMPGTD 63
+
+#define BOX64_SSE2_OP_PCMPGTQ 64
+
+#define BOX64_SSE2_OP_PMULLW 65
+
+#define BOX64_SSE2_OP_PMULHW 66
+
+#define BOX64_SSE2_OP_PMULHUW 67
+
+#define BOX64_SSE2_OP_PMULUDQ 68
+
+#define BOX64_SSE2_OP_PMULDQ 69
+
+#define BOX64_SSE2_OP_PMULLD 70
+
+#define BOX64_SSE2_OP_PMADDWD 71
+
+#define BOX64_SSE2_OP_PMADDUBSW 72
+
+#define BOX64_SSE2_OP_PMULHRSW 73
+
+#define BOX64_SSE2_OP_PAVGB 74
+
+#define BOX64_SSE2_OP_PAVGW 75
+
+#define BOX64_SSE2_OP_PSADBW 76
+
+#define BOX64_SSE2_OP_PACKSSWB 77
+
+#define BOX64_SSE2_OP_PACKUSWB 78
+
+#define BOX64_SSE2_OP_PACKSSDW 79
+
+#define BOX64_SSE2_OP_PACKUSDW 80
+
+#define BOX64_SSE2_OP_PUNPCKLBW 81
+
+#define BOX64_SSE2_OP_PUNPCKLWD 82
+
+#define BOX64_SSE2_OP_PUNPCKLDQ 83
+
+#define BOX64_SSE2_OP_PUNPCKLQDQ 84
+
+#define BOX64_SSE2_OP_PUNPCKHBW 85
+
+#define BOX64_SSE2_OP_PUNPCKHWD 86
+
+#define BOX64_SSE2_OP_PUNPCKHDQ 87
+
+#define BOX64_SSE2_OP_PUNPCKHQDQ 88
+
+#define BOX64_SSE2_OP_PSHUFD 89
+
+#define BOX64_SSE2_OP_PSHUFHW 90
+
+#define BOX64_SSE2_OP_PSHUFLW 91
+
+#define BOX64_SSE2_OP_PSHUFB 92
+
+#define BOX64_SSE2_OP_PSRLW_XMM 93
+
+#define BOX64_SSE2_OP_PSRLD_XMM 94
+
+#define BOX64_SSE2_OP_PSRLQ_XMM 95
+
+#define BOX64_SSE2_OP_PSRAW_XMM 96
+
+#define BOX64_SSE2_OP_PSRAD_XMM 97
+
+#define BOX64_SSE2_OP_PSLLW_XMM 98
+
+#define BOX64_SSE2_OP_PSLLD_XMM 99
+
+#define BOX64_SSE2_OP_PSLLQ_XMM 100
+
+#define BOX64_SSE2_OP_PSIGNB 101
+
+#define BOX64_SSE2_OP_PSIGNW 102
+
+#define BOX64_SSE2_OP_PSIGND 103
+
+#define BOX64_SSE2_OP_PABSB 104
+
+#define BOX64_SSE2_OP_PABSW 105
+
+#define BOX64_SSE2_OP_PABSD 106
+
+#define BOX64_SSE2_OP_PHADDW 107
+
+#define BOX64_SSE2_OP_PHADDD 108
+
+#define BOX64_SSE2_OP_PHADDSW 109
+
+#define BOX64_SSE2_OP_PHSUBW 110
+
+#define BOX64_SSE2_OP_PHSUBD 111
+
+#define BOX64_SSE2_OP_PHSUBSW 112
 
 /**
  * Handle para `mapallmem` (flags `mem_flag_t` por rango).
@@ -991,3 +1215,12 @@ void *box64_rust_get_e_common32o(Box64X64Emu *emu,
                                  uint8_t m,
                                  uint8_t delta,
                                  uint64_t base);
+
+/**
+ * Único punto FFI: una llamada por instrucción desde C.
+ *
+ * # Safety (C side)
+ * `dest` apunta a 16 bytes escribibles (el XMM destino, low128 del YMM);
+ * `src` a `src_len(op)` bytes legibles. Ambos pueden ser nulos (no-op).
+ */
+void box64_rust_sse2_binop(uint8_t *dest, const uint8_t *src, uint32_t op, uint8_t imm);
