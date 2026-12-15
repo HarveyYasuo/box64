@@ -28,8 +28,12 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   C sin lock), incluidos `leftmost` y `find_free_range`. La familia
   `memprot_guest*` (guest 4K sobre host 16K) queda preparada y testeada
   con subdivisión 16K→4K, pero enchufada en C todavía.
-- [ ] **Fase 3.3+** — Resto de árboles (`blockstree`, `rbt_dynmem`, `envmap`,
-  `db_sizes`) y `p_blocks[]` con su `realloc` agresivo.
+- [x] **Fase 3.3** — `memprot_guest`/`memprot_guest_dyn` y `blockstree`
+  enchufados al mismo `RangeMap` (no-ops de coste cero en hosts de 4K);
+  `MmapAllocator` privado vía `mmap` directo listo y testeado (aún no es
+  el `#[global_allocator]`).
+- [ ] **Fase 3.4+** — Resto de árboles (`rbt_dynmem`, `envmap`, `db_sizes`)
+  y `p_blocks[]` con su `realloc` agresivo.
 - [ ] **Fase 4** — Intérprete x86_64 (`#[repr(C)] x64emu_t`, match de opcodes).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
@@ -93,6 +97,16 @@ sube a 0,45 s user frente a 0,07 s del rbtree C (RSS solapado en corridas
 interleaved: plain 115 884 / 117 708 KiB, Rust 128 356 / 113 928 KiB).
 Alternativa futura si se quiere recuperar el ritmo del `BTreeMap`:
 allocator propio que no pase por el `malloc` interceptado.
+
+**Fase 3.3:** con `memprot_guest*` y `blockstree` también en Rust (y el
+`MmapAllocator` de `src/alloc.rs` ya testeado, aunque aún no activado como
+`#[global_allocator]`), corridas interleaved del mismo estrés:
+`ctest` 60/60 en ambas builds; RSS máx plain 117 384 / 115 336 KiB frente
+a Rust 127 512 / 119 952 KiB (rangos solapados, sin delta concluyente);
+CPU user plain 0,08 / 0,16 s frente a Rust 0,44 / 0,46 s — el coste del
+`Vec` plano con 20 000 intervalos sigue presente en esta carga sintética
+adversarial y es el trabajo pendiente conocido (allocator mmap + volver a
+una estructura con nodos sin pasar por el `malloc` interceptado).
 
 ## Compilar
 

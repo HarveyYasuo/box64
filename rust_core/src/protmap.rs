@@ -913,6 +913,20 @@ mod tests {
     }
 
     #[test]
+    fn blockstree_like_lookup_por_indice() {
+        // Simula blockstree: rangos de bloques -> índice en p_blocks.
+        let mut m: RangeMap<u32> = RangeMap::new();
+        m.set(0x100000, 0x180000, 0);
+        m.set(0x200000, 0x280000, 1);
+        m.set(0x300000, 0x340000, 2);
+        assert_eq!(m.get_end(0x100000), (true, 0, 0x180000));
+        assert_eq!(m.get_end(0x17ffff), (true, 0, 0x180000));
+        assert_eq!(m.get_end(0x180000), (false, 0, 0x200000));
+        assert_eq!(m.get_end(0x340000), (false, 0, u64::MAX));
+        assert_eq!(m.leftmost(), 0x100000);
+    }
+
+    #[test]
     fn ffi_nulo_es_seguro() {
         // SAFETY: el contrato documenta null-safe.
         unsafe {

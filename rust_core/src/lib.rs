@@ -20,6 +20,9 @@ use core::ffi::{c_char, c_int};
 pub mod env;
 /// Fase 3.1: mapa de intervalos de protecciones (`memprot`).
 pub mod protmap;
+/// Fase 3.3: asignador privado vía mmap directo (preparatorio).
+/// Todavía NO registrado como `#[global_allocator]`.
+pub mod alloc;
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.

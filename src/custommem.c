@@ -129,6 +129,38 @@ static Box64AllMemMap* mapallmem_rust = NULL;
 static rbtree_t* memprot_guest = NULL;
 // guest 4K pages contain source code that the dynarec wants to write-protect
 static rbtree_t* memprot_guest_dyn = NULL;
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 3.3 (Rust): los mismos RangeMap<u32> para las protecciones guest
+// (páginas guest de 4K dentro de páginas host de 16K) y para el índice
+// blockstree de findBlock. En hosts con páginas de 4K los caminos guest
+// ni siquiera se ejecutan (guardas box64_pagesize en C): coste cero.
+static Box64AllMemMap* memprot_guest_rust = NULL;
+static Box64AllMemMap* memprot_guest_dyn_rust = NULL;
+static Box64AllMemMap* blockstree_rust = NULL;
+#define guestprot_active()                 (memprot_guest_rust != NULL)
+#define guestprot_set(start, end, prot)    box64_rust_allmem_set(memprot_guest_rust, (start), (end), (prot))
+#define guestprot_unset(start, end)        box64_rust_allmem_unset(memprot_guest_rust, (start), (end))
+#define guestprot_get_end(addr, val, end)  box64_rust_allmem_get_end(memprot_guest_rust, (addr), (val), (end))
+#define guestdyn_active()                  (memprot_guest_dyn_rust != NULL)
+#define guestdyn_set(start, end, prot)     box64_rust_allmem_set(memprot_guest_dyn_rust, (start), (end), (prot))
+#define guestdyn_unset(start, end)         box64_rust_allmem_unset(memprot_guest_dyn_rust, (start), (end))
+#define guestdyn_get(addr)                 box64_rust_allmem_get(memprot_guest_dyn_rust, (addr))
+#define blockstree_active()                (blockstree_rust != NULL)
+#define blockstree_set(start, end, idx)    box64_rust_allmem_set(blockstree_rust, (start), (end), (idx))
+#define blockstree_get_end(addr, val, end) box64_rust_allmem_get_end(blockstree_rust, (addr), (val), (end))
+#else
+#define guestprot_active()                 (memprot_guest != NULL)
+#define guestprot_set(start, end, prot)    rb_set(memprot_guest, (start), (end), (prot))
+#define guestprot_unset(start, end)        rb_unset(memprot_guest, (start), (end))
+#define guestprot_get_end(addr, val, end)  rb_get_end(memprot_guest, (addr), (val), (end))
+#define guestdyn_active()                  (memprot_guest_dyn != NULL)
+#define guestdyn_set(start, end, prot)     rb_set(memprot_guest_dyn, (start), (end), (prot))
+#define guestdyn_unset(start, end)         rb_unset(memprot_guest_dyn, (start), (end))
+#define guestdyn_get(addr)                 rb_get(memprot_guest_dyn, (addr))
+#define blockstree_active()                (blockstree != NULL)
+#define blockstree_set(start, end, idx)    rb_set(blockstree, (start), (end), (idx))
+#define blockstree_get_end(addr, val, end) rb_get_end(blockstree, (addr), (val), (end))
+#endif
 
 int have48bits = 0;
 static int inited = 0;
@@ -571,10 +603,10 @@ blocklist_t* findBlock(uintptr_t addr)
     blocklist_t* last_found_block = (last_block_index>=0 && last_block_index<n_blocks)?(&p_blocks[last_block_index]):NULL;
     if (last_found_block && addr >= (uintptr_t)last_found_block->block && addr < (uintptr_t)last_found_block->block + last_found_block->size)
         return last_found_block;
-    if(blockstree) {
+    if(blockstree_active()) {
         uint32_t i;
         uintptr_t end;
-        if(rb_get_end(blockstree, addr, &i, &end)){
+        if(blockstree_get_end(addr, &i, &end)){
             // Upate cache
             last_block_index = i;
             return &p_blocks[i];
@@ -591,7 +623,7 @@ blocklist_t* findBlock(uintptr_t addr)
 }
 void add_blockstree(uintptr_t start, uintptr_t end, int idx)
 {
-    if(!blockstree)
+    if(!blockstree_active())
         return;
     uint32_t tid = (uint32_t)GetTID();
     if(blockstree_owner == tid) {
@@ -603,13 +635,13 @@ void add_blockstree(uintptr_t start, uintptr_t end, int idx)
     mutex_lock(&mutex_blocks);
     blockstree_owner = tid;
     blockstree_start = blockstree_end = 0;
-    rb_set(blockstree, start, end, idx);
+    blockstree_set(start, end, idx);
     while(blockstree_start || blockstree_end) {
         start = blockstree_start;
         end = blockstree_end;
         idx = blockstree_index;
         blockstree_start = blockstree_end = 0;
-        rb_set(blockstree, start, end, idx);
+        blockstree_set(start, end, idx);
     }
     blockstree_owner = 0;
     mutex_unlock(&mutex_blocks);
@@ -2320,17 +2352,17 @@ uintptr_t getJumpAddress64(uintptr_t addr)
 static void setGuestDynProtection_locked(uintptr_t addr, size_t size)
 {
     uintptr_t end;
-    if (box64_pagesize <= X86_PAGE_SIZE || !memprot_guest_dyn || !alignGuestPageRange(&addr, size, &end))
+    if (box64_pagesize <= X86_PAGE_SIZE || !guestdyn_active() || !alignGuestPageRange(&addr, size, &end))
         return;
-    rb_set(memprot_guest_dyn, addr, end, 1);
+    guestdyn_set(addr, end, 1);
 }
 
 static void freeGuestDynProtection_locked(uintptr_t addr, size_t size)
 {
     uintptr_t end;
-    if (box64_pagesize <= X86_PAGE_SIZE || !memprot_guest_dyn || !alignGuestPageRange(&addr, size, &end))
+    if (box64_pagesize <= X86_PAGE_SIZE || !guestdyn_active() || !alignGuestPageRange(&addr, size, &end))
         return;
-    rb_unset(memprot_guest_dyn, addr, end);
+    guestdyn_unset(addr, end);
 }
 
 static int guestPageHasWrite_locked(uintptr_t guest_page)
@@ -2340,7 +2372,7 @@ static int guestPageHasWrite_locked(uintptr_t guest_page)
     while (scan < guest_end) {
         uint32_t prot = 0;
         uintptr_t bend = guest_end;
-        if (!memprot_guest || !rb_get_end(memprot_guest, scan, &prot, &bend)) {
+        if (!guestprot_active() || !guestprot_get_end(scan, &prot, &bend)) {
             prot = memprot_get(scan) & ~PROT_CUSTOM;
             if (!prot)
                 prot = PROT_READ | PROT_WRITE | PROT_EXEC;
@@ -2362,7 +2394,7 @@ static int hostPageHasExternalWrite_locked(uintptr_t host_page, uintptr_t prot_s
     for (uintptr_t page = host_page; page < host_end; page += X86_PAGE_SIZE) {
         if (!guestPageHasWrite_locked(page)) continue;
         if (prot_end > prot_start && page < prot_end && page + X86_PAGE_SIZE > prot_start) continue;
-        if (memprot_guest_dyn && rb_get(memprot_guest_dyn, page)) continue;
+        if (guestdyn_active() && guestdyn_get(page)) continue;
         return 1;
     }
     return 0;
@@ -3043,19 +3075,19 @@ void freeProtection(uintptr_t addr, size_t size)
     LOCK_PROT();
     mapallmem_unset(addr, addr+size);
     memprot_unset(addr, addr+size);
-    if (memprot_guest_dyn)
-        rb_unset(memprot_guest_dyn, addr, addr + size);
+    if (guestdyn_active())
+        guestdyn_unset(addr, addr + size);
     UNLOCK_PROT();
 }
 
 void setGuestProtection(uintptr_t addr, size_t size, uint32_t prot, int new_mapping)
 {
     uintptr_t end;
-    if (box64_pagesize <= X86_PAGE_SIZE || !memprot_guest || !alignGuestPageRange(&addr, size, &end)) return;
+    if (box64_pagesize <= X86_PAGE_SIZE || !guestprot_active() || !alignGuestPageRange(&addr, size, &end)) return;
     LOCK_PROT();
-    rb_set(memprot_guest, addr, end, prot & ~PROT_CUSTOM);
+    guestprot_set(addr, end, prot & ~PROT_CUSTOM);
     if ((new_mapping || !(prot & PROT_EXEC)) && memprot_guest_dyn)
-        rb_unset(memprot_guest_dyn, addr, end);
+        guestdyn_unset(addr, end);
     UNLOCK_PROT();
     #ifdef DYNAREC
     if (BOX64ENV(dynarec)) updateDBHostProtectionForGuestRange(addr, end - addr);
@@ -3065,17 +3097,17 @@ void setGuestProtection(uintptr_t addr, size_t size, uint32_t prot, int new_mapp
 void freeGuestProtection(uintptr_t addr, size_t size)
 {
     uintptr_t end;
-    if (box64_pagesize <= X86_PAGE_SIZE || !memprot_guest || !alignGuestPageRange(&addr, size, &end)) return;
+    if (box64_pagesize <= X86_PAGE_SIZE || !guestprot_active() || !alignGuestPageRange(&addr, size, &end)) return;
     LOCK_PROT();
-    rb_unset(memprot_guest, addr, end);
-    if (memprot_guest_dyn)
-        rb_unset(memprot_guest_dyn, addr, end);
+    guestprot_unset(addr, end);
+    if (guestdyn_active())
+        guestdyn_unset(addr, end);
     UNLOCK_PROT();
 }
 
 int isGuestRangeFakelyProtected(uintptr_t addr, size_t size, uint32_t prot)
 {
-    if(box64_pagesize <= X86_PAGE_SIZE || !memprot_guest || !size) return 1;
+    if(box64_pagesize <= X86_PAGE_SIZE || !guestprot_active() || !size) return 1;
     uintptr_t end = addr + size;
     if(end < addr) return 0;
     int ret = 1;
@@ -3083,7 +3115,7 @@ int isGuestRangeFakelyProtected(uintptr_t addr, size_t size, uint32_t prot)
     while(addr < end) {
         uint32_t guest_prot;
         uintptr_t bend;
-        if(rb_get_end(memprot_guest, addr, &guest_prot, &bend) && (guest_prot & prot) != prot) {
+        if(guestprot_get_end(addr, &guest_prot, &bend) && (guest_prot & prot) != prot) {
             ret = 0;
             break;
         }
@@ -3517,18 +3549,27 @@ void init_custommem_helper(box64context_t* ctx)
 
     cur_brk = dlsym(RTLD_NEXT, "__curbrk");
     init_mutexes();
+#ifdef BOX64_WITH_RUST_CORE
+    blockstree_rust = box64_rust_allmem_new();
+#else
     blockstree = rbtree_init("blockstree");
+#endif
     // if there is some blocks already
     if(n_blocks)
         for(int i=0; i<n_blocks; ++i)
-            rb_set(blockstree, (uintptr_t)p_blocks[i].block, (uintptr_t)p_blocks[i].block+p_blocks[i].size, i);
+            blockstree_set((uintptr_t)p_blocks[i].block, (uintptr_t)p_blocks[i].block+p_blocks[i].size, i);
 #ifdef BOX64_WITH_RUST_CORE
     memprot_rust = box64_rust_prot_map_new();
 #else
     memprot = rbtree_init("memprot");
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+    memprot_guest_rust = box64_rust_allmem_new();
+    memprot_guest_dyn_rust = box64_rust_allmem_new();
+#else
     memprot_guest = rbtree_init("memprot_guest");
     memprot_guest_dyn = rbtree_init("memprot_guest_dyn");
+#endif
 #ifdef DYNAREC
     #ifdef JMPTABL_SHIFT4
     for(int i=0; i<(1<<JMPTABL_SHIFT3); ++i) {
@@ -3648,10 +3689,17 @@ void fini_custommem_helper(box64context_t *ctx)
     rbtree_delete(memprot);
     memprot = NULL;
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_allmem_free(memprot_guest_rust);
+    memprot_guest_rust = NULL;
+    box64_rust_allmem_free(memprot_guest_dyn_rust);
+    memprot_guest_dyn_rust = NULL;
+#else
     rbtree_delete(memprot_guest);
     memprot_guest = NULL;
     rbtree_delete(memprot_guest_dyn);
     memprot_guest_dyn = NULL;
+#endif
 #ifdef BOX64_WITH_RUST_CORE
     box64_rust_allmem_free(mapallmem_rust);
     mapallmem_rust = NULL;
@@ -3659,8 +3707,13 @@ void fini_custommem_helper(box64context_t *ctx)
     rbtree_delete(mapallmem);
     mapallmem = NULL;
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_allmem_free(blockstree_rust);
+    blockstree_rust = NULL;
+#else
     rbtree_delete(blockstree);
     blockstree = NULL;
+#endif
 
     for(int i=0; i<n_blocks; ++i)
         InternalMunmap(p_blocks[i].block, p_blocks[i].size);

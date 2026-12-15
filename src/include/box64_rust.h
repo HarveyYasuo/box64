@@ -407,3 +407,7 @@ int box64_rust_allmem_find_free_range(struct Box64AllMemMap *map,
                                       uint64_t size,
                                       uint64_t align_mask,
                                       uint64_t *out_result);
+
+extern void *mmap(void *addr, uintptr_t length, int prot, int flags, int fd, int64_t offset);
+
+extern int munmap(void *addr, uintptr_t length);
