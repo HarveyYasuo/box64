@@ -1,0 +1,772 @@
+// SPDX-License-Identifier: MIT
+//! Fase 7.1 — emisor ARM64 seguro (núcleo puro, siempre compilado).
+//!
+//! A diferencia del DynaRec de C (que solo existe en targets ARM64),
+//! este módulo compila en cualquier arquitectura: las funciones de
+//! codificación son puras (reglas ARMv8-A de composición de bits) y se
+//! testan en x86_64 contra los vectores de la especificación.
+//!
+//! Diferencia clave frente a las macros de `arm64_emitter.h`: aquí todo
+//! inmediato/registro se valida y un valor fuera de rango devuelve
+//! `Err` en vez de truncarse en silencio a los bits del campo (el error
+//! clásico de ensambladores sin chequeo al mover un salto).
+
+use core::ffi::c_int;
+
+/// Errores de emisión.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmitError {
+    /// Registro > 31.
+    BadReg(u8),
+    /// Condición > 15.
+    BadCond(u8),
+    /// Shift/hw/imm6 fuera de rango para el ancho.
+    BadShift,
+    /// Inmediato fuera del campo (imm12/imm16/imm9…).
+    ImmOutOfRange,
+    /// Desplazamiento no múltiplo de 4 (o del tamaño de acceso en LDR/STR).
+    OffsetNotAligned,
+    /// Salto relativo fuera de rango (imm26/imm19/imm14).
+    BranchOutOfRange,
+    /// El buffer del emisor está lleno.
+    BufferFull,
+}
+
+type Res<T> = Result<T, EmitError>;
+
+fn reg(r: u8) -> Res<u32> {
+    if r > 31 {
+        Err(EmitError::BadReg(r))
+    } else {
+        Ok(r as u32)
+    }
+}
+
+fn branch26(offset: i64) -> Res<u32> {
+    if offset % 4 != 0 {
+        return Err(EmitError::OffsetNotAligned);
+    }
+    let v = offset / 4;
+    if !(-0x200_0000..=0x1ff_ffff).contains(&v) {
+        return Err(EmitError::BranchOutOfRange);
+    }
+    Ok((v as u32) & 0x3ff_ffff)
+}
+
+fn branch19(offset: i64) -> Res<u32> {
+    if offset % 4 != 0 {
+        return Err(EmitError::OffsetNotAligned);
+    }
+    let v = offset / 4;
+    if !(-0x4_0000..=0x3_ffff).contains(&v) {
+        return Err(EmitError::BranchOutOfRange);
+    }
+    Ok((v as u32) & 0x7_ffff)
+}
+
+// ---------------------------------------------------------------------------
+// MOVZ / MOVN / MOVK
+// ---------------------------------------------------------------------------
+
+pub fn movz(sf: bool, hw: u8, imm16: u16, rd: u8) -> Res<u32> {
+    mov_wide(sf, 0b10, hw, imm16, rd)
+}
+pub fn movn(sf: bool, hw: u8, imm16: u16, rd: u8) -> Res<u32> {
+    mov_wide(sf, 0b00, hw, imm16, rd)
+}
+pub fn movk(sf: bool, hw: u8, imm16: u16, rd: u8) -> Res<u32> {
+    mov_wide(sf, 0b11, hw, imm16, rd)
+}
+
+fn mov_wide(sf: bool, opc: u32, hw: u8, imm16: u16, rd: u8) -> Res<u32> {
+    let max_hw = if sf { 3 } else { 1 };
+    if hw > max_hw {
+        return Err(EmitError::BadShift);
+    }
+    Ok((sf as u32) << 31
+        | opc << 29
+        | 0b100_101 << 23
+        | (hw as u32) << 21
+        | (imm16 as u32) << 5
+        | reg(rd)?)
+}
+
+/// Variante con shift en bits (0/16/32/48, validado múltiplo de 16).
+pub fn movz_lsl(sf: bool, imm16: u16, shift: u32, rd: u8) -> Res<u32> {
+    movz_hw(sf, imm16, shift, rd, false)
+}
+pub fn movk_lsl(sf: bool, imm16: u16, shift: u32, rd: u8) -> Res<u32> {
+    movz_hw(sf, imm16, shift, rd, true)
+}
+
+fn movz_hw(sf: bool, imm16: u16, shift: u32, rd: u8, keep: bool) -> Res<u32> {
+    if shift % 16 != 0 {
+        return Err(EmitError::BadShift);
+    }
+    let hw = (shift / 16) as u8;
+    if keep {
+        movk(sf, hw, imm16, rd)
+    } else {
+        movz(sf, hw, imm16, rd)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ADD/SUB (registro e inmediato) y CMP
+// ---------------------------------------------------------------------------
+
+pub fn addsub_reg(
+    sf: bool,
+    sub: bool,
+    setflags: bool,
+    shift_type: u8,
+    rm: u8,
+    imm6: u8,
+    rn: u8,
+    rd: u8,
+) -> Res<u32> {
+    if shift_type > 3 {
+        return Err(EmitError::BadShift);
+    }
+    let max_imm6 = if sf { 64 } else { 32 };
+    if imm6 >= max_imm6 {
+        return Err(EmitError::BadShift);
+    }
+    Ok((sf as u32) << 31
+        | (sub as u32) << 30
+        | (setflags as u32) << 29
+        | 0b01011 << 24
+        | (shift_type as u32) << 22
+        | reg(rm)? << 16
+        | (imm6 as u32) << 10
+        | reg(rn)? << 5
+        | reg(rd)?)
+}
+
+pub fn addsub_imm(
+    sf: bool,
+    sub: bool,
+    setflags: bool,
+    shift12: bool,
+    imm12: u16,
+    rn: u8,
+    rd: u8,
+) -> Res<u32> {
+    if imm12 > 0xfff {
+        return Err(EmitError::ImmOutOfRange);
+    }
+    Ok((sf as u32) << 31
+        | (sub as u32) << 30
+        | (setflags as u32) << 29
+        | 0b10001 << 24
+        | (shift12 as u32) << 22
+        | (imm12 as u32) << 10
+        | reg(rn)? << 5
+        | reg(rd)?)
+}
+
+pub fn cmp_reg(sf: bool, shift_type: u8, rm: u8, imm6: u8, rn: u8) -> Res<u32> {
+    addsub_reg(sf, true, true, shift_type, rm, imm6, rn, 31)
+}
+
+pub fn cmp_imm(sf: bool, shift12: bool, imm12: u16, rn: u8) -> Res<u32> {
+    addsub_imm(sf, true, true, shift12, imm12, rn, 31)
+}
+
+// ---------------------------------------------------------------------------
+// LDR / STR (inmediato sin escalar imm9, unsigned imm12 escalado, registro)
+// ---------------------------------------------------------------------------
+
+fn ldst_unscaled(size_log2: u8, load: bool, imm9: i16, rn: u8, rt: u8) -> Res<u32> {
+    if size_log2 > 3 || !(-256..=255).contains(&(imm9 as i32)) {
+        return Err(EmitError::ImmOutOfRange);
+    }
+    let opc = if load { 0b01u32 } else { 0b00u32 };
+    Ok(((size_log2 as u32) << 30)
+        | 0b111 << 27
+        | opc << 22
+        | ((imm9 as u32 & 0x1ff) << 12)
+        | reg(rn)? << 5
+        | reg(rt)?)
+}
+
+pub fn ldur(size_log2: u8, imm9: i16, rn: u8, rt: u8) -> Res<u32> {
+    ldst_unscaled(size_log2, true, imm9, rn, rt)
+}
+pub fn stur(size_log2: u8, imm9: i16, rn: u8, rt: u8) -> Res<u32> {
+    ldst_unscaled(size_log2, false, imm9, rn, rt)
+}
+
+/// Unsigned offset: `byte_offset` debe ser múltiplo del tamaño de acceso.
+pub fn ldst_unsigned(size_log2: u8, load: bool, byte_offset: u32, rn: u8, rt: u8) -> Res<u32> {
+    if size_log2 > 3 {
+        return Err(EmitError::ImmOutOfRange);
+    }
+    let scale = 1u32 << size_log2;
+    if byte_offset % scale != 0 {
+        return Err(EmitError::OffsetNotAligned);
+    }
+    let imm12 = byte_offset / scale;
+    if imm12 > 0xfff {
+        return Err(EmitError::ImmOutOfRange);
+    }
+    let opc = if load { 0b01u32 } else { 0b00u32 };
+    Ok(((size_log2 as u32) << 30)
+        | 0b111 << 27
+        | 0b01 << 24
+        | opc << 22
+        | imm12 << 10
+        | reg(rn)? << 5
+        | reg(rt)?)
+}
+
+pub fn ldst_reg(
+    size_log2: u8,
+    load: bool,
+    rm: u8,
+    option: u8,
+    shift: bool,
+    rn: u8,
+    rt: u8,
+) -> Res<u32> {
+    if size_log2 > 3 || option > 7 {
+        return Err(EmitError::ImmOutOfRange);
+    }
+    let opc = if load { 0b01u32 } else { 0b00u32 };
+    Ok(((size_log2 as u32) << 30)
+        | 0b111 << 27
+        | opc << 22
+        | 1 << 21
+        | reg(rm)? << 16
+        | (option as u32) << 13
+        | (shift as u32) << 12
+        | 0b10 << 10
+        | reg(rn)? << 5
+        | reg(rt)?)
+}
+
+// ---------------------------------------------------------------------------
+// ADR / ADRP
+// ---------------------------------------------------------------------------
+
+pub fn adr(imm21: i64, rd: u8) -> Res<u32> {
+    if imm21 % 4 != 0 || !(-0x10_0000..0x10_0000).contains(&imm21) {
+        return Err(if imm21 % 4 != 0 {
+            EmitError::OffsetNotAligned
+        } else {
+            EmitError::ImmOutOfRange
+        });
+    }
+    let imm = imm21 as u32;
+    Ok(((imm & 3) << 29) | (0b10000 << 24) | (((imm >> 2) & 0x7ffff) << 5) | reg(rd)?)
+}
+
+pub fn adrp(page_offset: i64, rd: u8) -> Res<u32> {
+    if page_offset % 4096 != 0 {
+        return Err(EmitError::OffsetNotAligned);
+    }
+    let imm21 = page_offset / 4096;
+    if !(-0x10_0000..0x10_0000).contains(&imm21) {
+        return Err(EmitError::ImmOutOfRange);
+    }
+    let imm = imm21 as u32;
+    Ok((1 << 31) | ((imm & 3) << 29) | (0b10000 << 24) | (((imm >> 2) & 0x7ffff) << 5) | reg(rd)?)
+}
+
+// ---------------------------------------------------------------------------
+// Saltos
+// ---------------------------------------------------------------------------
+
+pub fn b(offset: i64) -> Res<u32> {
+    Ok((0b000_101 << 26) | branch26(offset)?)
+}
+pub fn bl(offset: i64) -> Res<u32> {
+    Ok((0b100_101 << 26) | branch26(offset)?)
+}
+pub fn bcond(cond: u8, offset: i64) -> Res<u32> {
+    if cond > 15 {
+        return Err(EmitError::BadCond(cond));
+    }
+    Ok((0b010_1010 << 25) | (branch19(offset)? << 5) | cond as u32)
+}
+pub fn cbz_cbnz(sf: bool, nonzero: bool, offset: i64, rt: u8) -> Res<u32> {
+    Ok((sf as u32) << 31
+        | 0b011010 << 25
+        | (nonzero as u32) << 24
+        | (branch19(offset)? << 5)
+        | reg(rt)?)
+}
+pub fn tbz_tbnz(bit: u8, nonzero: bool, offset: i64, rt: u8) -> Res<u32> {
+    if bit > 63 {
+        return Err(EmitError::BadShift);
+    }
+    if offset % 4 != 0 {
+        return Err(EmitError::OffsetNotAligned);
+    }
+    let v = offset / 4;
+    if !(-0x2000..=0x1fff).contains(&v) {
+        return Err(EmitError::BranchOutOfRange);
+    }
+    Ok((((bit >> 5) & 1) as u32) << 31
+        | 0b011011 << 25
+        | (nonzero as u32) << 24
+        | ((bit & 0x1f) as u32) << 19
+        | ((v as u32 & 0x3fff) << 5)
+        | reg(rt)?)
+}
+
+pub fn br(rn: u8) -> Res<u32> {
+    Ok((0b110_1011 << 25) | (0b11111 << 16) | (reg(rn)? << 5))
+}
+pub fn blr(rn: u8) -> Res<u32> {
+    Ok((0b110_1011 << 25) | (0b01 << 21) | (0b11111 << 16) | (reg(rn)? << 5))
+}
+pub fn ret(rn: u8) -> Res<u32> {
+    Ok((0b110_1011 << 25) | (0b10 << 21) | (0b11111 << 16) | (reg(rn)? << 5))
+}
+
+// ---------------------------------------------------------------------------
+// CSEL / CSINC / CSINV / CSNEG
+// ---------------------------------------------------------------------------
+
+fn csel_gen(sf: bool, op: u32, s: u32, rm: u8, cond: u8, rn: u8, rd: u8) -> Res<u32> {
+    if cond > 15 {
+        return Err(EmitError::BadCond(cond));
+    }
+    let _ = s;
+    Ok((sf as u32) << 31
+        | op << 30
+        | 0b11010100 << 21
+        | reg(rm)? << 16
+        | (cond as u32) << 12
+        | reg(rn)? << 5
+        | reg(rd)?)
+}
+
+pub fn csel(sf: bool, rm: u8, cond: u8, rn: u8, rd: u8) -> Res<u32> {
+    csel_gen(sf, 0, 0, rm, cond, rn, rd)
+}
+pub fn csinc(sf: bool, rm: u8, cond: u8, rn: u8, rd: u8) -> Res<u32> {
+    // CSINC añade bit10=1 sobre la base CSEL (op=0,S=0).
+    let mut w = csel_gen(sf, 0, 0, rm, cond, rn, rd)?;
+    w |= 1 << 10;
+    Ok(w)
+}
+pub fn csinv(sf: bool, rm: u8, cond: u8, rn: u8, rd: u8) -> Res<u32> {
+    csel_gen(sf, 1, 0, rm, cond, rn, rd)
+}
+pub fn csneg(sf: bool, rm: u8, cond: u8, rn: u8, rd: u8) -> Res<u32> {
+    let mut w = csel_gen(sf, 1, 0, rm, cond, rn, rd)?;
+    w |= 1 << 10;
+    Ok(w)
+}
+
+pub fn inv_cond(cond: u8) -> u8 {
+    cond ^ 1
+}
+
+pub fn cset(sf: bool, rd: u8, cond: u8) -> Res<u32> {
+    csinc(sf, 31, inv_cond(cond), 31, rd)
+}
+
+// ---------------------------------------------------------------------------
+// AND/ORR/EOR registro
+// ---------------------------------------------------------------------------
+
+pub fn logic_reg(sf: bool, opc: u8, shift_type: u8, neg: bool, rm: u8, imm6: u8, rn: u8, rd: u8) -> Res<u32> {
+    if opc > 3 || shift_type > 3 {
+        return Err(EmitError::BadShift);
+    }
+    let max_imm6 = if sf { 64 } else { 32 };
+    if imm6 >= max_imm6 {
+        return Err(EmitError::BadShift);
+    }
+    Ok((sf as u32) << 31
+        | (opc as u32) << 29
+        | 0b01010 << 24
+        | (shift_type as u32) << 22
+        | (neg as u32) << 21
+        | reg(rm)? << 16
+        | (imm6 as u32) << 10
+        | reg(rn)? << 5
+        | reg(rd)?)
+}
+
+// ---------------------------------------------------------------------------
+// Parches de salto (campos imm de palabras ya emitidas)
+// ---------------------------------------------------------------------------
+
+pub fn patch_b(word: &mut u32, offset: i64) -> Res<()> {
+    let imm = branch26(offset)?;
+    *word = (*word & !0x3ff_ffff) | imm;
+    Ok(())
+}
+
+pub fn patch_bcond(word: &mut u32, offset: i64) -> Res<()> {
+    let imm = branch19(offset)?;
+    *word = (*word & !(0x7_ffff << 5)) | (imm << 5);
+    Ok(())
+}
+
+pub fn patch_cbz(word: &mut u32, offset: i64) -> Res<()> {
+    let imm = branch19(offset)?;
+    *word = (*word & !(0x7_ffff << 5)) | (imm << 5);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Emisor acotado sobre un buffer del llamante
+// ---------------------------------------------------------------------------
+
+pub struct Arm64Emitter<'a> {
+    buf: &'a mut [u32],
+    pos: usize,
+}
+
+impl<'a> Arm64Emitter<'a> {
+    pub fn new(buf: &'a mut [u32]) -> Self {
+        Arm64Emitter { buf, pos: 0 }
+    }
+
+    pub fn position(&self) -> usize {
+        self.pos
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.buf.len() - self.pos
+    }
+
+    /// Única escritura al buffer: jamás fuera de límites.
+    pub fn emit(&mut self, word: u32) -> Res<()> {
+        if self.pos >= self.buf.len() {
+            return Err(EmitError::BufferFull);
+        }
+        self.buf[self.pos] = word;
+        self.pos += 1;
+        Ok(())
+    }
+
+    pub fn emit_all(&mut self, words: &[u32]) -> Res<()> {
+        for &w in words {
+            self.emit(w)?;
+        }
+        Ok(())
+    }
+
+    pub fn emit_movz_lsl(&mut self, sf: bool, imm16: u16, shift: u32, rd: u8) -> Res<()> {
+        self.emit(movz_lsl(sf, imm16, shift, rd)?)
+    }
+    pub fn emit_movk_lsl(&mut self, sf: bool, imm16: u16, shift: u32, rd: u8) -> Res<()> {
+        self.emit(movk_lsl(sf, imm16, shift, rd)?)
+    }
+    pub fn emit_add_imm(&mut self, sf: bool, imm12: u16, rn: u8, rd: u8) -> Res<()> {
+        self.emit(addsub_imm(sf, false, false, false, imm12, rn, rd)?)
+    }
+    pub fn emit_sub_imm(&mut self, sf: bool, imm12: u16, rn: u8, rd: u8) -> Res<()> {
+        self.emit(addsub_imm(sf, true, false, false, imm12, rn, rd)?)
+    }
+    pub fn emit_ldst_unsigned(&mut self, size_log2: u8, load: bool, off: u32, rn: u8, rt: u8) -> Res<()> {
+        self.emit(ldst_unsigned(size_log2, load, off, rn, rt)?)
+    }
+    /// Salto relativo a *esta* instrucción (offset en bytes, múltiplo de 4).
+    pub fn emit_b_rel(&mut self, offset: i64) -> Res<()> {
+        self.emit(b(offset)?)
+    }
+    pub fn emit_bl_rel(&mut self, offset: i64) -> Res<()> {
+        self.emit(bl(offset)?)
+    }
+    pub fn emit_bcond_rel(&mut self, cond: u8, offset: i64) -> Res<()> {
+        self.emit(bcond(cond, offset)?)
+    }
+    pub fn emit_ret(&mut self, rn: u8) -> Res<()> {
+        self.emit(ret(rn)?)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tabla compacta de instrucciones (preparación Fase 7.2)
+// ---------------------------------------------------------------------------
+
+/// Entrada compacta x64 -> nativo para la tabla de saltos internos.
+/// (El `instruction_arm64_t` completo de C tiene ~30 campos de estado del
+/// compilador; esto es solo el índice de mapeo necesario para resolver
+/// saltos entre instrucciones traducidas.)
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Box64InstTrack {
+    pub x64_addr: u64,
+    pub native_addr: u64,
+    pub size: u32,
+    pub pred_sz: u32,
+}
+
+/// Tabla creciente ordenada por dirección x86 (búsqueda binaria).
+#[derive(Debug, Default)]
+pub struct InstTable {
+    entries: Vec<Box64InstTrack>,
+}
+
+impl InstTable {
+    pub fn new() -> Self {
+        InstTable { entries: Vec::new() }
+    }
+
+    pub fn push(&mut self, x64_addr: u64, native_addr: u64, size: u32, pred_sz: u32) {
+        self.entries.push(Box64InstTrack {
+            x64_addr,
+            native_addr,
+            size,
+            pred_sz,
+        });
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Índice de la instrucción que empieza exactamente en `x64_addr`.
+    pub fn find_exact(&self, x64_addr: u64) -> Option<usize> {
+        self.entries
+            .binary_search_by_key(&x64_addr, |e| e.x64_addr)
+            .ok()
+    }
+
+    pub fn native_addr_of(&self, x64_addr: u64) -> Option<u64> {
+        self.find_exact(x64_addr)
+            .map(|i| self.entries[i].native_addr)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FFI mínima (para el futuro cableado en pasadas del DynaRec)
+// ---------------------------------------------------------------------------
+
+fn put_out(out: *mut u32, word: u32, ok: bool) -> c_int {
+    if !ok {
+        return -1;
+    }
+    if !out.is_null() {
+        // SAFETY: salida válida o nula por contrato C.
+        unsafe { *out = word };
+    }
+    0
+}
+
+/// Codifica B/BL: 0 ok, -1 error (rango/alineación, `*out` intacto).
+///
+/// # Safety (C side)
+/// `out` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_encode_b(offset: i64, link: c_int, out: *mut u32) -> c_int {
+    let r = if link != 0 { bl(offset) } else { b(offset) };
+    match r {
+        Ok(w) => put_out(out, w, true),
+        Err(_) => -1,
+    }
+}
+
+/// Codifica B.cond: 0 ok, -1 error.
+///
+/// # Safety (C side)
+/// `out` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_encode_bcond(cond: u8, offset: i64, out: *mut u32) -> c_int {
+    match bcond(cond, offset) {
+        Ok(w) => put_out(out, w, true),
+        Err(_) => -1,
+    }
+}
+
+/// Codifica un salto CBZ/CBNZ: 0 ok, -1 error.
+///
+/// # Safety (C side)
+/// `out` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_encode_cbz(
+    sf: c_int,
+    nonzero: c_int,
+    offset: i64,
+    rt: u8,
+    out: *mut u32,
+) -> c_int {
+    match cbz_cbnz(sf != 0, nonzero != 0, offset, rt) {
+        Ok(w) => put_out(out, w, true),
+        Err(_) => -1,
+    }
+}
+
+/// Codifica MOVZ/MOVK (opc: 0=MOVN, 2=MOVZ, 3=MOVK): 0 ok, -1 error.
+///
+/// # Safety (C side)
+/// `out` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_arm64_encode_movwide(
+    sf: c_int,
+    opc: u32,
+    hw: u8,
+    imm16: u16,
+    rd: u8,
+    out: *mut u32,
+) -> c_int {
+    let r = mov_wide(sf != 0, opc, hw, imm16, rd);
+    match r {
+        Ok(w) => put_out(out, w, true),
+        Err(_) => -1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vectores_movwide() {
+        assert_eq!(movz(true, 0, 0, 0).unwrap(), 0xD280_0000);
+        assert_eq!(movz(true, 0, 0x1234, 0).unwrap(), 0xD282_4680);
+        assert_eq!(movz_lsl(true, 0xabcd, 16, 3).unwrap(), 0xD2B5_79A3);
+        assert_eq!(movk_lsl(false, 0x5678, 16, 5).unwrap(), 0x72AA_CF05);
+        // MOVN x0, #0 -> todo a unos
+        assert_eq!(movn(true, 0, 0, 0).unwrap(), 0x9280_0000);
+        // hw fuera de rango para 32 bits / shift no múltiplo de 16
+        assert_eq!(movz(false, 2, 0, 0), Err(EmitError::BadShift));
+        assert_eq!(movz_lsl(true, 0, 8, 0), Err(EmitError::BadShift));
+        assert_eq!(movz_lsl(true, 0, 64, 0), Err(EmitError::BadShift));
+        assert_eq!(movz(true, 0, 0, 32), Err(EmitError::BadReg(32)));
+    }
+
+    #[test]
+    fn vectores_add_sub_cmp() {
+        assert_eq!(addsub_imm(true, false, false, false, 1, 1, 0).unwrap(), 0x9100_0420);
+        assert_eq!(addsub_imm(true, true, false, false, 1, 0, 0).unwrap(), 0xD100_0400);
+        assert_eq!(addsub_imm(true, false, false, true, 0xfff, 1, 0).unwrap(), 0x917F_FC20);
+        assert_eq!(addsub_reg(true, false, false, 0, 4, 3, 3, 2).unwrap(), 0x8B04_0C62);
+        assert_eq!(cmp_reg(true, 0, 2, 0, 1).unwrap(), 0xEB02_003F);
+        assert_eq!(cmp_imm(true, false, 5, 1).unwrap(), 0xF100_143F);
+        // imm12 fuera de rango ya no se trunca en silencio
+        assert_eq!(addsub_imm(true, false, false, false, 0x1000, 1, 0), Err(EmitError::ImmOutOfRange));
+        // imm6 >= 32 en modo w
+        assert_eq!(addsub_reg(false, false, false, 0, 1, 32, 1, 0), Err(EmitError::BadShift));
+    }
+
+    #[test]
+    fn vectores_ldst() {
+        assert_eq!(ldst_unsigned(3, true, 8, 1, 0).unwrap(), 0xF940_0420);
+        assert_eq!(ldst_unsigned(3, false, 8, 1, 0).unwrap(), 0xF900_0420);
+        assert_eq!(ldst_unsigned(0, true, 5, 3, 2).unwrap(), 0x3940_1462);
+        assert_eq!(ldst_unsigned(1, true, 6, 3, 2).unwrap(), 0x7940_0C62);
+        // offset no múltiplo del acceso / demasiado grande escalado
+        assert_eq!(ldst_unsigned(3, true, 7, 1, 0), Err(EmitError::OffsetNotAligned));
+        assert_eq!(ldst_unsigned(3, true, 8 * 4096, 1, 0), Err(EmitError::ImmOutOfRange));
+        // LDUR/STUR imm9
+        assert_eq!(ldur(3, -8, 1, 0).unwrap(), 0xF85F_8020);
+        assert_eq!(ldur(3, 256, 1, 0), Err(EmitError::ImmOutOfRange));
+        // registro con extensión SXTW
+        assert_eq!(ldst_reg(3, true, 2, 0b110, false, 1, 0).unwrap(), 0xF862_C820);
+    }
+
+    #[test]
+    fn vectores_saltos_y_adr() {
+        assert_eq!(b(0).unwrap(), 0x1400_0000);
+        assert_eq!(b(0x1000).unwrap(), 0x1400_0400);
+        assert_eq!(bl(-8).unwrap(), 0x97FF_FFFE);
+        assert_eq!(bcond(0, 0x40).unwrap(), 0x5400_0200);
+        assert_eq!(bcond(1, -16).unwrap(), 0x54FF_FF81);
+        assert_eq!(cbz_cbnz(true, false, 0, 0).unwrap(), 0xB400_0000);
+        assert_eq!(cbz_cbnz(false, true, 32, 5).unwrap(), 0x3500_0105);
+        assert_eq!(ret(30).unwrap(), 0xD65F_03C0);
+        assert_eq!(br(16).unwrap(), 0xD61F_0200);
+        assert_eq!(blr(3).unwrap(), 0xD63F_0060);
+        assert_eq!(adr(0, 0).unwrap(), 0x1000_0000);
+        assert_eq!(adr(0x100, 1).unwrap(), 0x1000_0801);
+        assert_eq!(adrp(0, 0).unwrap(), 0x9000_0000);
+        assert_eq!(adrp(0xffff_f000, 2).unwrap(), 0xF07F_FFE2);
+        // fuera de rango: jamás truncar
+        assert_eq!(b(0x800_0000), Err(EmitError::BranchOutOfRange)); // +128MiB
+        assert_eq!(b(-0x800_0004), Err(EmitError::BranchOutOfRange));
+        assert_eq!(bl(0x800_0000), Err(EmitError::BranchOutOfRange));
+        assert_eq!(bcond(0, 0x10_0000), Err(EmitError::BranchOutOfRange)); // +1MiB
+        assert_eq!(bcond(16, 0), Err(EmitError::BadCond(16)));
+        assert_eq!(cbz_cbnz(true, true, 2, 0), Err(EmitError::OffsetNotAligned));
+        assert_eq!(adr(0x10_0000, 0), Err(EmitError::ImmOutOfRange));
+        assert_eq!(adr(2, 0), Err(EmitError::OffsetNotAligned));
+        assert_eq!(tbz_tbnz(63, false, 0x8000, 1), Err(EmitError::BranchOutOfRange));
+        assert_eq!(tbz_tbnz(64, false, 0, 1), Err(EmitError::BadShift));
+    }
+
+    #[test]
+    fn csel_y_cset() {
+        assert_eq!(csel(true, 2, 0, 1, 0).unwrap(), 0x9A82_0020);
+        assert_eq!(csel(false, 7, 1, 6, 5).unwrap(), 0x1A87_10C5);
+        // CSET x0, EQ = CSINC x0, xzr, xzr, NE(1)
+        assert_eq!(cset(true, 0, 0).unwrap(), csinc(true, 31, 1, 31, 0).unwrap());
+        assert_eq!(csel(true, 2, 16, 1, 0), Err(EmitError::BadCond(16)));
+    }
+
+    #[test]
+    fn emisor_acotado() {
+        let mut buf = [0xdead_beefu32; 3];
+        {
+            let mut e = Arm64Emitter::new(&mut buf);
+            e.emit_movz_lsl(true, 0x1234, 0, 0).unwrap();
+            e.emit_add_imm(true, 1, 0, 0).unwrap();
+            e.emit_b_rel(-8).unwrap();
+            assert_eq!(e.position(), 3);
+            assert_eq!(e.emit_ret(30), Err(EmitError::BufferFull));
+            assert_eq!(e.position(), 3);
+        }
+        assert_eq!(buf[0], 0xD282_4680);
+        assert_eq!(buf[1], 0x9100_0400);
+        assert_eq!(buf[2], 0x17FF_FFFE);
+    }
+
+    #[test]
+    fn parches_de_salto() {
+        let mut w = bl(0).unwrap();
+        patch_b(&mut w, -8).unwrap();
+        assert_eq!(w, bl(-8).unwrap());
+        assert_eq!(patch_b(&mut w, 0x800_0000), Err(EmitError::BranchOutOfRange));
+        let mut w = bcond(0, 0).unwrap();
+        patch_bcond(&mut w, 0x40).unwrap();
+        assert_eq!(w, bcond(0, 0x40).unwrap());
+        let mut w = cbz_cbnz(true, false, 0, 3).unwrap();
+        patch_cbz(&mut w, -4).unwrap();
+        assert_eq!(w, cbz_cbnz(true, false, -4, 3).unwrap());
+    }
+
+    #[test]
+    fn tabla_instrucciones() {
+        assert_eq!(std::mem::size_of::<Box64InstTrack>(), 24);
+        assert_eq!(core::mem::offset_of!(Box64InstTrack, native_addr), 8);
+        let mut t = InstTable::new();
+        assert!(t.is_empty());
+        t.push(0x400000, 0x1000, 16, 0);
+        t.push(0x400010, 0x1010, 8, 1);
+        t.push(0x400020, 0x1020, 4, 2);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t.native_addr_of(0x400010), Some(0x1010));
+        assert_eq!(t.native_addr_of(0x400011), None);
+        assert_eq!(t.find_exact(0x400020), Some(2));
+    }
+
+    #[test]
+    fn ffi_codificadores() {
+        let mut out = 0u32;
+        assert_eq!(unsafe { box64_rust_arm64_encode_b(0x1000, 1, &mut out) }, 0);
+        assert_eq!(out, bl(0x1000).unwrap());
+        let sentinel = 0xdead_beef;
+        out = sentinel;
+        assert_eq!(unsafe { box64_rust_arm64_encode_b(0x800_0000, 0, &mut out) }, -1);
+        assert_eq!(out, sentinel); // intacto en error
+        assert!(unsafe { box64_rust_arm64_encode_bcond(1, 0x40, &mut out) } == 0);
+        assert_eq!(unsafe { box64_rust_arm64_encode_cbz(1, 0, 0, 0, std::ptr::null_mut()) }, 0);
+        assert_eq!(
+            unsafe { box64_rust_arm64_encode_movwide(1, 2, 0, 0x1234, 0, &mut out) },
+            0
+        );
+        assert_eq!(out, movz(true, 0, 0x1234, 0).unwrap());
+    }
+}

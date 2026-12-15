@@ -36,6 +36,8 @@ pub mod alu;
 pub mod modrm;
 /// Fase 6.4: núcleo SIMD SSE2/SSSE3.
 pub mod simd_sse2;
+/// Fase 7.1: emisor ARM64 seguro (logica pura, siempre compilada).
+pub mod dynarec_arm64;
 
 /// Fase 3.4: el `MmapAllocator` pasa a ser el asignador global del crate.
 /// A partir de aquí **ninguna** asignación de Rust (incluidos los nodos del
@@ -47,7 +49,7 @@ static GLOBAL: alloc::MmapAllocator = alloc::MmapAllocator::new();
 
 /// Version of the C <-> Rust ABI implemented by this crate.
 /// Bump it whenever the function signatures below change incompatibly.
-pub const BOX64_RUST_ABI_VERSION: u32 = 12;
+pub const BOX64_RUST_ABI_VERSION: u32 = 13;
 
 /// Human-readable version string, without a trailing NUL.
 const VERSION: &[u8] = b"box64_rust_core 0.1.0";
@@ -136,7 +138,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn abi_version_is_twelve() {
+    fn abi_version_is_thirteen() {
         // 1: Fase 1 (version + parse_bool). 2: Fase 2.1 (Box64EnvConfig).
         // 3: Fase 3.1 (Box64ProtMap). 4: Fase 3.2 (RangeMap genérico +
         // Box64AllMemMap). 5: Fase 3.5 (U64Map, DbSizesMap, blocks storage).
@@ -147,7 +149,8 @@ mod tests {
         // 10: Fase 6.2 (primitivas ALU de x64primop.c).
         // 11: Fase 6.3 (ModR/M + SIB, direcciones efectivas).
         // 12: Fase 6.4 (SSE2/SSSE3 binop).
-        assert_eq!(box64_rust_core_abi_version(), 12);
+        // 13: Fase 7.1 (emisor ARM64 + tabla de instrucciones).
+        assert_eq!(box64_rust_core_abi_version(), 13);
     }
 
     #[test]

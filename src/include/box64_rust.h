@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 12
+#define BOX64_RUST_ABI_VERSION 13
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -1302,3 +1302,40 @@ uint32_t box64_rust_sse2_cvt_ps2dq(uint8_t *dest, const uint8_t *src, uint32_t r
  * `dest` 16 B escribibles; `src` 16 B legibles; nulos = no-op (devuelve 0).
  */
 uint32_t box64_rust_sse2_cvt_pd2dq(uint8_t *dest, const uint8_t *src);
+
+/**
+ * Codifica B/BL: 0 ok, -1 error (rango/alineación, `*out` intacto).
+ *
+ * # Safety (C side)
+ * `out` válido o nulo.
+ */
+int box64_rust_arm64_encode_b(int64_t offset, int link, uint32_t *out);
+
+/**
+ * Codifica B.cond: 0 ok, -1 error.
+ *
+ * # Safety (C side)
+ * `out` válido o nulo.
+ */
+int box64_rust_arm64_encode_bcond(uint8_t cond, int64_t offset, uint32_t *out);
+
+/**
+ * Codifica un salto CBZ/CBNZ: 0 ok, -1 error.
+ *
+ * # Safety (C side)
+ * `out` válido o nulo.
+ */
+int box64_rust_arm64_encode_cbz(int sf, int nonzero, int64_t offset, uint8_t rt, uint32_t *out);
+
+/**
+ * Codifica MOVZ/MOVK (opc: 0=MOVN, 2=MOVZ, 3=MOVK): 0 ok, -1 error.
+ *
+ * # Safety (C side)
+ * `out` válido o nulo.
+ */
+int box64_rust_arm64_encode_movwide(int sf,
+                                    uint32_t opc,
+                                    uint8_t hw,
+                                    uint16_t imm16,
+                                    uint8_t rd,
+                                    uint32_t *out);

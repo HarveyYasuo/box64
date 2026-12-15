@@ -108,6 +108,16 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   sin tablas transcritas a mano (S-box extraída de las constantes de C).
   Verificado con la suite `aes` de `ctest` (salida byte a byte idéntica a
   plain) y AES-128 completo contra el vector FIPS-197 en `cargo test`.
+- [x] **Fase 7.1** — Núcleo del emisor ARM64 en Rust (`dynarec_arm64.rs`,
+  ABI 13), compilado siempre (sin `cfg(target_arch)`) para poder testearlo
+  en x86_64: encoders puros con rangos validados (MOVZ/MOVN/MOVK, ADD/SUB
+  reg/imm, CMP, LDR/STR unsigned escalado y unscaled imm9, ADR/ADRP,
+  B/BL/B.cond/CBZ/TBZ con rechazo explícito fuera de rango en vez de
+  truncar, CSEL/CSINC/CSINV/CSNEG/CSET, BR/BLR/RET, AND/ORR/EOR reg),
+  parches de salto sobre palabras ya emitidas, `Arm64Emitter` acotado a un
+  buffer (nunca escribe fuera) y tabla compacta de instrucciones
+  (`Box64InstTrack` 24 B + `InstTable` para mapeo x64→nativo). Sin cablear
+  aún en las pasadas del DynaRec (solo compila en ARM64; siguiente fase).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
