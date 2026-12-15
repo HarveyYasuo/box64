@@ -41,6 +41,25 @@ int MmaplistIsDirty(mmaplist_t* list);
 #endif
 
 static rbtree_t* envmap = NULL;
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 3.5 (Rust): envmap (rangos -> mapping_t*) sobre RangeMap<u64>.
+static Box64U64Map* envmap_rust = NULL;
+#define envmap_active()              (envmap_rust != NULL)
+#define envmap_ensure()              do { if (!envmap_rust) envmap_rust = box64_rust_u64map_new(); } while (0)
+#define envmap_set(s, e, v)          box64_rust_u64map_set(envmap_rust, (s), (e), (v))
+#define envmap_unset(s, e)           box64_rust_u64map_unset(envmap_rust, (s), (e))
+#define envmap_get(a)                box64_rust_u64map_get(envmap_rust, (a))
+#define envmap_get_end(a, val, end)  box64_rust_u64map_get_end(envmap_rust, (a), (val), (end))
+#define envmap_leftmost()            box64_rust_u64map_leftmost(envmap_rust)
+#else
+#define envmap_active()              (envmap != NULL)
+#define envmap_ensure()              do { if (!envmap) envmap = rbtree_init("envmap"); } while (0)
+#define envmap_set(s, e, v)          rb_set_64(envmap, (s), (e), (v))
+#define envmap_unset(s, e)           rb_unset(envmap, (s), (e))
+#define envmap_get(a)                rb_get_64(envmap, (a))
+#define envmap_get_end(a, val, end)  rb_get_end_64(envmap, (a), (val), (end))
+#define envmap_leftmost()            rb_get_leftmost(envmap)
+#endif
 
 static const char default_rcfile[] =
 "[bash]\n"
@@ -849,7 +868,7 @@ static kh_mapping_entry_t* mapping_entries = NULL;
 void RecordEnvMappings(uintptr_t addr, size_t length, int fd)
 {
 #ifndef _WIN32
-    if (!envmap) { envmap = rbtree_init("envmap"); }
+    envmap_ensure();
     if(!mapping_entries) mapping_entries = kh_init(mapping_entry);
 
     char* filename = NULL;
@@ -908,12 +927,12 @@ void RecordEnvMappings(uintptr_t addr, size_t length, int fd)
     }
     if(BOX64ENV(dynarec_log)) {
         uintptr_t end; uintptr_t val;
-        if(rb_get_end_64(envmap, addr, &val, &end))
+        if(envmap_get_end(addr, &val, &end))
             if(end<addr+length) {
                 dynarec_log(LOG_INFO, "Enlarging Mapping %s (%s) %p-%p from %p\n", fullname, lowercase_filename, (void*)(mapping->start), (void*)(addr+length), (void*)end);
             }
     }
-    rb_set_64(envmap, addr, addr + length, (uint64_t)mapping);
+    envmap_set(addr, addr + length, (uint64_t)mapping);
     mutex_unlock(&my_context->mutex_dyndump);
     if(new_mapping) {
         // First time we see this file
@@ -938,8 +957,8 @@ void RecordEnvMappings(uintptr_t addr, size_t length, int fd)
 void WillRemoveMapping(uintptr_t addr, size_t length)
 {
     #ifdef DYNAREC
-    if(!envmap) return;
-    mapping_t* mapping = (mapping_t*)rb_get_64(envmap, addr);
+    if(!envmap_active()) return;
+    mapping_t* mapping = (mapping_t*)envmap_get(addr);
     if(mapping) {
         if(MmaplistHasNew(mapping->mmaplist, 1)) {
             mutex_lock(&my_context->mutex_dyndump);
@@ -952,25 +971,25 @@ void WillRemoveMapping(uintptr_t addr, size_t length)
 
 void RemoveMapping(uintptr_t addr, size_t length)
 {
-    if(!envmap) return;
+    if(!envmap_active()) return;
     #ifdef DYNAREC
     mmaplist_t* list = NULL;
     #endif
     mutex_lock(&my_context->mutex_dyndump);
-    mapping_t* mapping = (mapping_t*)rb_get_64(envmap, addr);
-    rb_unset(envmap, addr, addr+length);
+    mapping_t* mapping = (mapping_t*)envmap_get(addr);
+    envmap_unset(addr, addr+length);
     // quick check at next address
     if(mapping) {
-        if(mapping == (mapping_t*)rb_get_64(envmap, addr+length)) {
+        if(mapping == (mapping_t*)envmap_get(addr+length)) {
             mutex_unlock(&my_context->mutex_dyndump);
             return; // still present, don't purge mapping
         }
         // Will traverse the tree to find any left over
-        uintptr_t start = rb_get_leftmost(envmap);
+        uintptr_t start = envmap_leftmost();
         uintptr_t end;
         uint64_t val;
         do {
-            rb_get_end_64(envmap, start, &val, &end);
+            envmap_get_end(start, &val, &end);
             if((mapping_t*)val==mapping) {
                 mutex_unlock(&my_context->mutex_dyndump);
                 return; // found more occurance, exiting
@@ -1013,8 +1032,8 @@ void SerializeAllMapping()
 
 box64env_t* GetCurEnvByAddr(uintptr_t addr)
 {
-    if (!envmap) return &box64env;
-    mapping_t* mapping = ((mapping_t*)rb_get_64(envmap, addr));
+    if(!envmap_active()) return &box64env;
+    mapping_t* mapping = ((mapping_t*)envmap_get(addr));
     if(!mapping) return &box64env;
     box64env_t* env = mapping->env;
     if(!env) return &box64env;
@@ -1024,8 +1043,8 @@ box64env_t* GetCurEnvByAddr(uintptr_t addr)
 mmaplist_t* GetMmaplistByAddr(uintptr_t addr)
 {
     #ifdef DYNAREC
-    if (!envmap) return NULL;
-    mapping_t* mapping = ((mapping_t*)rb_get_64(envmap, addr));
+    if(!envmap_active()) return NULL;
+    mapping_t* mapping = ((mapping_t*)envmap_get(addr));
     if(!mapping) return NULL;
     mmaplist_t* list = mapping->mmaplist;
     if(!list)
@@ -1039,8 +1058,8 @@ mmaplist_t* GetMmaplistByAddr(uintptr_t addr)
 
 int IsAddrFileMapped(uintptr_t addr, const char** filename, uintptr_t* start)
 {
-    if(!envmap) return 0;
-    mapping_t* mapping = ((mapping_t*)rb_get_64(envmap, addr));
+    if(!envmap_active()) return 0;
+    mapping_t* mapping = ((mapping_t*)envmap_get(addr));
     if(!mapping) return 0;
     if(mapping->fullname) {
         if(filename) *filename = mapping->fullname;
@@ -1064,10 +1083,10 @@ int IsAddrFileMappedNoMemFD(uintptr_t addr)
 
 size_t SizeFileMapped(uintptr_t addr)
 {
-    if(!envmap) return 0;
+    if(!envmap_active()) return 0;
     uint64_t val = 0;
     uintptr_t end = 0;
-    if(rb_get_end_64(envmap, addr, &val, &end)) {
+    if(envmap_get_end(addr, &val, &end)) {
         mapping_t* mapping = (mapping_t*)val;
         if(mapping && (mapping->start<end))
             return end - mapping->start;
@@ -1106,8 +1125,8 @@ int IsAddrNeedReloc(uintptr_t addr)
 int IsAddrMappingLoadAndClean(uintptr_t addr)
 {
     #ifdef DYNAREC
-    if(!envmap) return 0;
-    mapping_t* mapping = ((mapping_t*)rb_get_64(envmap, addr));
+    if(!envmap_active()) return 0;
+    mapping_t* mapping = ((mapping_t*)envmap_get(addr));
     if(!mapping) return 0;
     if(!mapping->mmaplist) return 0;
     if(MmaplistIsDirty(mapping->mmaplist)) return 0;

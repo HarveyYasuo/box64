@@ -180,6 +180,12 @@ impl<V: Copy + Eq + Default> RangeMap<V> {
         }
     }
 
+    /// Start del intervalo más a la derecha, o 0 si está vacío
+    /// (como `rb_get_rightmost`).
+    pub fn rightmost(&self) -> u64 {
+        self.ranges.last_key_value().map(|(&s, _)| s).unwrap_or(0)
+    }
+
     /// Start del intervalo más a la izquierda, o 0 si está vacío
     /// (como `rb_get_leftmost`).
     pub fn leftmost(&self) -> u64 {
@@ -611,6 +617,280 @@ pub unsafe extern "C" fn box64_rust_allmem_find_free_range(
             1
         }
         None => 0,
+    }
+}
+
+/// Handle genérico de payload `u64` (punteros como enteros):
+/// usado para `rbt_dynmem` (chunk pointers) y `envmap` (mapping_t*).
+/// Misma protección que `Box64AllMemMap` (mutex reentrante interno).
+pub struct Box64U64Map {
+    inner: ReentrantMutex<RangeMap<u64>>,
+}
+
+impl Box64U64Map {
+    pub fn new() -> Self {
+        Box64U64Map {
+            inner: ReentrantMutex::new(RangeMap::new()),
+        }
+    }
+    fn lock(&self) -> ReentrantGuard<'_, RangeMap<u64>> {
+        self.inner.lock()
+    }
+}
+
+impl Default for Box64U64Map {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Crea un mapa u64 vacío.
+///
+/// # Safety (C side)
+/// No recibe punteros; siempre devuelve un handle válido.
+#[no_mangle]
+pub extern "C" fn box64_rust_u64map_new() -> *mut Box64U64Map {
+    Box::into_raw(Box::new(Box64U64Map::new()))
+}
+
+/// Libera un mapa u64 (nulo = no-op).
+///
+/// # Safety (C side)
+/// `map` debe ser un puntero de `box64_rust_u64map_new` sin liberar aún.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_u64map_free(map: *mut Box64U64Map) {
+    if !map.is_null() {
+        // SAFETY: único `Box` vivo por handle, según contrato.
+        unsafe { drop(Box::from_raw(map)) };
+    }
+}
+
+/// `rb_set_64` sobre el mapa u64 (0 ok, -1 si nulo).
+///
+/// # Safety (C side)
+/// `map` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_u64map_set(map: *mut Box64U64Map, start: u64, end: u64, value: u64) -> c_int {
+    if map.is_null() {
+        return -1;
+    }
+    // SAFETY: handle válido según contrato.
+    unsafe { &*map }.lock().set(start, end, value);
+    0
+}
+
+/// `rb_unset` sobre el mapa u64 (0 ok, -1 si nulo).
+///
+/// # Safety (C side)
+/// `map` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_u64map_unset(map: *mut Box64U64Map, start: u64, end: u64) -> c_int {
+    if map.is_null() {
+        return -1;
+    }
+    // SAFETY: handle válido según contrato.
+    unsafe { &*map }.lock().unset(start, end);
+    0
+}
+
+/// `rb_get_64` sobre el mapa u64 (0 si nulo o sin contenedor).
+///
+/// # Safety (C side)
+/// `map` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_u64map_get(map: *mut Box64U64Map, addr: u64) -> u64 {
+    if map.is_null() {
+        0
+    } else {
+        // SAFETY: handle válido según contrato.
+        unsafe { &*map }.lock().get(addr)
+    }
+}
+
+/// `rb_get_end_64` sobre el mapa u64 (1 si contenido, 0 si no).
+///
+/// # Safety (C side)
+/// `map` válido o nulo; salidas válidas o nulas.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_u64map_get_end(
+    map: *mut Box64U64Map,
+    addr: u64,
+    out_value: *mut u64,
+    out_end: *mut u64,
+) -> c_int {
+    let (found, value, end) = if map.is_null() {
+        (false, 0, u64::MAX)
+    } else {
+        // SAFETY: handle válido según contrato.
+        unsafe { &*map }.lock().get_end(addr)
+    };
+    // SAFETY: salidas válidas o nulas por contrato.
+    unsafe {
+        if !out_value.is_null() {
+            *out_value = value;
+        }
+        if !out_end.is_null() {
+            *out_end = end;
+        }
+    }
+    found as c_int
+}
+
+/// `rb_get_leftmost` sobre el mapa u64 (0 si nulo o vacío).
+///
+/// # Safety (C side)
+/// `map` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_u64map_leftmost(map: *mut Box64U64Map) -> u64 {
+    if map.is_null() {
+        0
+    } else {
+        // SAFETY: handle válido según contrato.
+        unsafe { &*map }.lock().leftmost()
+    }
+}
+
+/// Handle para `db_sizes`: conteo de dynablocks por tamaño x86.
+/// Sobre `RangeMap<u64>` con rangos unitarios `[size, size+1)` cuyo
+/// valor es el contador (misma representación que los nodos de `rb_inc`).
+pub struct Box64DbSizesMap {
+    inner: ReentrantMutex<RangeMap<u64>>,
+}
+
+impl Box64DbSizesMap {
+    pub fn new() -> Self {
+        Box64DbSizesMap {
+            inner: ReentrantMutex::new(RangeMap::new()),
+        }
+    }
+    fn lock(&self) -> ReentrantGuard<'_, RangeMap<u64>> {
+        self.inner.lock()
+    }
+    /// Incrementa el contador de `size`; devuelve el nuevo valor.
+    pub fn inc(&self, size: u64) -> u64 {
+        let mut m = self.lock();
+        let n = m.get(size) + 1;
+        m.set(size, size + 1, n);
+        n
+    }
+    /// Decrementa el contador de `size`; borra la clave al llegar a 0.
+    /// Devuelve el nuevo valor (0 si no existía o quedó a cero).
+    pub fn dec(&self, size: u64) -> u64 {
+        let mut m = self.lock();
+        let cur = m.get(size);
+        if cur == 0 {
+            return 0;
+        }
+        let n = cur - 1;
+        if n == 0 {
+            m.unset(size, size + 1);
+        } else {
+            m.set(size, size + 1, n);
+        }
+        n
+    }
+    pub fn rightmost(&self) -> u64 {
+        self.lock().rightmost()
+    }
+    pub fn snapshot(&self) -> Vec<(u64, u64, u64)> {
+        self.lock()
+            .ranges
+            .iter()
+            .map(|(&s, e)| (s, e.end, e.value))
+            .collect()
+    }
+}
+
+impl Default for Box64DbSizesMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Crea un mapa `db_sizes` vacío.
+///
+/// # Safety (C side)
+/// No recibe punteros; siempre devuelve un handle válido.
+#[no_mangle]
+pub extern "C" fn box64_rust_db_sizes_new() -> *mut Box64DbSizesMap {
+    Box::into_raw(Box::new(Box64DbSizesMap::new()))
+}
+
+/// Libera un mapa `db_sizes` (nulo = no-op).
+///
+/// # Safety (C side)
+/// `map` debe ser un puntero de `box64_rust_db_sizes_new` sin liberar aún.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_db_sizes_free(map: *mut Box64DbSizesMap) {
+    if !map.is_null() {
+        // SAFETY: único `Box` vivo por handle, según contrato.
+        unsafe { drop(Box::from_raw(map)) };
+    }
+}
+
+/// `rb_inc(db_sizes, size, size+1)`: devuelve el nuevo contador.
+///
+/// # Safety (C side)
+/// `map` válido o nulo (nulo devuelve el contador actual + 1 = 1 sin guardar).
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_db_sizes_inc(map: *mut Box64DbSizesMap, size: u64) -> u64 {
+    if map.is_null() {
+        return 1;
+    }
+    // SAFETY: handle válido según contrato.
+    unsafe { &*map }.inc(size)
+}
+
+/// `rb_dec(db_sizes, size, size+1)`: devuelve el contador resultante.
+///
+/// # Safety (C side)
+/// `map` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_db_sizes_dec(map: *mut Box64DbSizesMap, size: u64) -> u64 {
+    if map.is_null() {
+        return 0;
+    }
+    // SAFETY: handle válido según contrato.
+    unsafe { &*map }.dec(size)
+}
+
+/// `rb_get_rightmost(db_sizes)`: mayor tamaño con contador > 0.
+///
+/// # Safety (C side)
+/// `map` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_db_sizes_rightmost(map: *mut Box64DbSizesMap) -> u64 {
+    if map.is_null() {
+        0
+    } else {
+        // SAFETY: handle válido según contrato.
+        unsafe { &*map }.rightmost()
+    }
+}
+
+/// Callback de `rbtree_walk`: `(start, end, value, userdata)`.
+pub type Box64DbSizesWalkCb =
+    Option<extern "C" fn(start: u64, end: u64, value: u64, userdata: *mut std::ffi::c_void)>;
+
+/// `rbtree_walk(db_sizes, cb, userdata)` en orden de tamaño ascendente.
+/// La foto de intervalos se toma antes de invocar el callback (sin lock).
+///
+/// # Safety (C side)
+/// `map` válido o nulo; `cb` válido o nulo.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_db_sizes_walk(
+    map: *mut Box64DbSizesMap,
+    cb: Box64DbSizesWalkCb,
+    userdata: *mut std::ffi::c_void,
+) {
+    let Some(cb) = cb else { return };
+    if map.is_null() {
+        return;
+    }
+    // SAFETY: handle válido según contrato.
+    let snapshot = unsafe { &*map }.snapshot();
+    for (start, end, value) in snapshot {
+        cb(start, end, value, userdata);
     }
 }
 

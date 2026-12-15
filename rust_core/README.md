@@ -38,8 +38,12 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   allocator). `RangeMap` de vuelta a `BTreeMap` (split_at + extract_if
   acotado). `opt-level = 3` en vez de `"z"`: medido, `"z"` costaba
   0,21–0,23 s de CPU user frente a 0,16–0,18 s (≈ plain) con `3`.
-- [ ] **Fase 3.5+** — Resto de árboles (`rbt_dynmem`, `envmap`, `db_sizes`)
-  y `p_blocks[]` con su `realloc` agresivo.
+- [x] **Fase 3.5** — Últimos árboles migrados: `rbt_dynmem` y `envmap`
+  sobre `RangeMap<u64>` (ABI 5), `db_sizes` sobre su handle con
+  inc/dec/rightmost/walk, y el storage de `p_blocks[]` en un `Vec` de Rust
+  con crecimiento exponencial (fuera el `realloc` de +8; `_Static_assert`
+  de layout). Constantes de `alloc.rs` auditadas (UAPI genéricas tipadas,
+  números de syscall por `cfg`). **Subsistema de memoria cerrado.**
 - [ ] **Fase 4** — Intérprete x86_64 (`#[repr(C)] x64emu_t`, match de opcodes).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
@@ -125,6 +129,14 @@ CPU user plain 0,15–0,16 s vs Rust 0,16–0,18 s (paridad dentro del ruido;
 con `"z"` eran 0,21–0,23 s); RSS interleaved plain 113 260 / 116 828 KiB
 vs Rust 123 960 / 114 112 KiB (solapados); binario final 65 898 328 B
 (plain: 64 066 280 B).
+
+**Fase 3.5 (cierre de Fase 3):** con `rbt_dynmem`, `envmap`, `db_sizes` y
+el storage de `p_blocks[]` ya en Rust, `ctest` 60/60 en ambas builds y
+estrés interleaved: CPU user plain 0,08/0,15/0,17 s vs Rust
+0,17/0,16/0,18 s (paridad dentro del ruido, criterio ≤0,18 s cumplido en
+todas las muestras); RSS máx plain 118 128 / 119 812 KiB vs Rust
+113 312 / 104 844 KiB (solapados). Binario: 65 928 304 B (plain:
+64 066 632 B). Cross-compile aarch64 limpio.
 
 ## Compilar
 

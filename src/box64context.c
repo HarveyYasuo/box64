@@ -275,7 +275,11 @@ box64context_t *NewBox64Context(int argc)
     initAllHelpers(context);
     
     #ifdef DYNAREC
+#ifdef BOX64_WITH_RUST_CORE
+    context->db_sizes = box64_rust_db_sizes_new();
+#else
     context->db_sizes = rbtree_init("db_sizes");
+#endif
     #endif
 
     return context;
@@ -427,7 +431,11 @@ void FreeBox64Context(box64context_t** context)
 #ifdef DYNAREC_HIST
     {
         hist_data_t hist = {0};
+#ifdef BOX64_WITH_RUST_CORE
+        box64_rust_db_sizes_walk(ctx->db_sizes, db_size_walk_cb, &hist);
+#else
         rbtree_walk(ctx->db_sizes, db_size_walk_cb, &hist);
+#endif
         if(hist.total_blocks) {
             printf_log(LOG_INFO, "BOX64 Dynarec block size histogram: %" PRIu64 " blocks, %" PRIu64 " total x86 bytes, max=%" PRIuPTR "\n",
                 hist.total_blocks, hist.total_bytes, hist.max_size);
@@ -439,7 +447,11 @@ void FreeBox64Context(box64context_t** context)
         }
     }
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_db_sizes_free(ctx->db_sizes);
+#else
     rbtree_delete(ctx->db_sizes);
+#endif
 #endif
 
     finiAllHelpers(ctx);

@@ -23,10 +23,35 @@
 use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const PROT_READ: u64 = 0x1;
-const PROT_WRITE: u64 = 0x2;
-const MAP_PRIVATE: u64 = 0x02;
-const MAP_ANONYMOUS: u64 = 0x20;
+// Auditoría ARM64/Android (Fase 3.5): PROT_* y MAP_PRIVATE/MAP_ANONYMOUS
+// son constantes UAPI genéricas de Linux (asm-generic/mman-common.h),
+// idénticas en x86_64 y aarch64. Se tipan como `c_int` (su tipo en libc)
+// y se verifican en compilación, en vez de depender de la crate `libc`
+// solo para constantes. Los únicos valores que difieren por arquitectura
+// son los números de syscall, aislados abajo por `cfg`.
+const PROT_READ: std::ffi::c_int = 0x1;
+const PROT_WRITE: std::ffi::c_int = 0x2;
+const MAP_PRIVATE: std::ffi::c_int = 0x02;
+const MAP_ANONYMOUS: std::ffi::c_int = 0x20;
+const FD_NONE: i64 = -1;
+const _: () = {
+    assert!(PROT_READ == 0x1 && PROT_WRITE == 0x2);
+    assert!(MAP_PRIVATE == 0x02 && MAP_ANONYMOUS == 0x20);
+    assert!(FD_NONE == -1);
+};
+
+#[cfg(target_arch = "x86_64")]
+const SYS_MMAP: i64 = 9;
+#[cfg(target_arch = "x86_64")]
+const SYS_MUNMAP: i64 = 11;
+#[cfg(target_arch = "aarch64")]
+const SYS_MMAP: i64 = 222;
+#[cfg(target_arch = "aarch64")]
+const SYS_MUNMAP: i64 = 215;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+const SYS_MMAP: i64 = -1;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+const SYS_MUNMAP: i64 = -1;
 
 /// `mmap`/`munmap` vía syscall *directa* (inline asm), a propósito NO a
 /// través de los símbolos de libc: dentro del proceso Box64, `mmap` es el
@@ -43,12 +68,12 @@ fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
         unsafe {
             core::arch::asm!(
                 "syscall",
-                inlateout("rax") 9i64 => ret,
+                inlateout("rax") SYS_MMAP => ret,
                 in("rdi") 0usize,
                 in("rsi") length,
-                in("rdx") PROT_READ | PROT_WRITE,
-                in("r10") MAP_PRIVATE | MAP_ANONYMOUS,
-                in("r8") -1i64,
+                in("rdx") (PROT_READ | PROT_WRITE) as u64,
+                in("r10") (MAP_PRIVATE | MAP_ANONYMOUS) as u64,
+                in("r8") FD_NONE,
                 in("r9") 0i64,
                 out("rcx") _,
                 out("r11") _,
@@ -69,11 +94,11 @@ fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
                 "svc 0",
                 inlateout("x0") 0usize => ret,
                 in("x1") length,
-                in("x2") PROT_READ | PROT_WRITE,
-                in("x3") MAP_PRIVATE | MAP_ANONYMOUS,
-                in("x4") -1i64,
+                in("x2") (PROT_READ | PROT_WRITE) as u64,
+                in("x3") (MAP_PRIVATE | MAP_ANONYMOUS) as u64,
+                in("x4") FD_NONE,
                 in("x5") 0i64,
-                in("x8") 222i64,
+                in("x8") SYS_MMAP,
             );
         }
         if (-4095..0).contains(&ret) {
@@ -99,9 +124,9 @@ fn syscall_mmap(length: usize) -> *mut std::ffi::c_void {
             mmap(
                 std::ptr::null_mut(),
                 length,
-                (PROT_READ | PROT_WRITE) as std::ffi::c_int,
-                (MAP_PRIVATE | MAP_ANONYMOUS) as std::ffi::c_int,
-                -1,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS,
+                FD_NONE as std::ffi::c_int,
                 0,
             )
         }
@@ -115,7 +140,7 @@ fn syscall_munmap(addr: *mut std::ffi::c_void, length: usize) {
         // SAFETY: syscall 11 = munmap.
         core::arch::asm!(
             "syscall",
-            inlateout("rax") 11i64 => ret,
+            inlateout("rax") SYS_MUNMAP => ret,
             in("rdi") addr,
             in("rsi") length,
             out("rcx") _,
@@ -131,7 +156,7 @@ fn syscall_munmap(addr: *mut std::ffi::c_void, length: usize) {
             "svc 0",
             inlateout("x0") addr as usize => ret,
             in("x1") length,
-            in("x8") 215i64,
+            in("x8") SYS_MUNMAP,
         );
         let _ = ret;
     }

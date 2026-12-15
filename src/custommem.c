@@ -42,6 +42,17 @@
 // init inside dynablocks.c
 static mmaplist_t          *mmaplist = NULL;
 static rbtree_t            *rbt_dynmem = NULL;
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 3.5 (Rust): rbt_dynmem (rangos -> chunk* de DynaRec) sobre RangeMap<u64>
+static Box64U64Map         *rbt_dynmem_rust = NULL;
+#define dynmem_set(start, end, val)    box64_rust_u64map_set(rbt_dynmem_rust, (start), (end), (val))
+#define dynmem_unset(start, end)       box64_rust_u64map_unset(rbt_dynmem_rust, (start), (end))
+#define dynmem_get(addr)               box64_rust_u64map_get(rbt_dynmem_rust, (addr))
+#else
+#define dynmem_set(start, end, val)    rb_set_64(rbt_dynmem, (start), (end), (val))
+#define dynmem_unset(start, end)       rb_unset(rbt_dynmem, (start), (end))
+#define dynmem_get(addr)               rb_get_64(rbt_dynmem, (addr))
+#endif
 static uint64_t jmptbl_allocated = 0, jmptbl_allocated1 = 0, jmptbl_allocated2 = 0;
 #if JMPTABL_SHIFTMAX != 16
 #error Incorect value for jumptable shift max that should be 16
@@ -210,6 +221,11 @@ typedef struct blocklist_s {
     box64ec_dynarec_unwind_t    unwind;
 #endif
 } blocklist_t;
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 3.5: el storage lo posee un Vec<Box64BlockEntry> de Rust; el layout
+// debe coincidir byte a byte con blocklist_t (sin BOX64EC en este build).
+_Static_assert(sizeof(blocklist_t) == sizeof(Box64BlockEntry), "blocklist_t/Box64BlockEntry layout mismatch");
+#endif
 
 #define MMAPSIZE (512*1024)     // allocate 512kb sized blocks
 #define MMAPSIZE64 (64*2048)   // allocate 128kb sized blocks for 64byte map
@@ -790,8 +806,14 @@ void* map128_customMalloc(size_t size, int is32bits)
     // add a new block
     int i = n_blocks++;
     if(n_blocks>c_blocks) {
+#ifdef BOX64_WITH_RUST_CORE
+        // Fase 3.5 (Rust): crecimiento exponencial amortizado (antes +8 con copia total)
+        c_blocks = c_blocks ? c_blocks*2 : (box64_is32bits?256:8);
+        p_blocks = (blocklist_t*)box64_rust_blocks_ensure(c_blocks);
+        #else
         c_blocks += box64_is32bits?256:8;
         p_blocks = (blocklist_t*)box_realloc(p_blocks, c_blocks*sizeof(blocklist_t));
+        #endif
         __sync_synchronize();
     }
     size_t allocsize = MMAPSIZE128;
@@ -930,8 +952,14 @@ void* map64_customMalloc(size_t size, int is32bits)
     }
     int i = n_blocks++;
     if (n_blocks > c_blocks) {
+#ifdef BOX64_WITH_RUST_CORE
+        // Fase 3.5 (Rust): crecimiento exponencial amortizado (antes +8 con copia total)
+        c_blocks = c_blocks ? c_blocks*2 : (box64_is32bits?256:8);
+        p_blocks = (blocklist_t*)box64_rust_blocks_ensure(c_blocks);
+        #else
         c_blocks += box64_is32bits ? 256 : 8;
         p_blocks = (blocklist_t*)box_realloc(p_blocks, c_blocks * sizeof(blocklist_t));
+        #endif
         __sync_synchronize();
     }
 
@@ -1059,8 +1087,14 @@ void* internal_customMalloc(size_t size, int is32bits)
     // add a new block
     int i = n_blocks++;
     if(n_blocks>c_blocks) {
+#ifdef BOX64_WITH_RUST_CORE
+        // Fase 3.5 (Rust): crecimiento exponencial amortizado (antes +8 con copia total)
+        c_blocks = c_blocks ? c_blocks*2 : (box64_is32bits?256:8);
+        p_blocks = (blocklist_t*)box64_rust_blocks_ensure(c_blocks);
+        #else
         c_blocks += box64_is32bits?256:8;
         p_blocks = (blocklist_t*)box_realloc(p_blocks, c_blocks*sizeof(blocklist_t));
+        #endif
         __sync_synchronize();
     }
     size_t allocsize = (fullsize>MMAPSIZE)?fullsize:MMAPSIZE;
@@ -1361,8 +1395,14 @@ void* internal_customMemAligned(size_t align, size_t size, int is32bits)
     // add a new block
     int i = n_blocks++;
     if(n_blocks>c_blocks) {
+#ifdef BOX64_WITH_RUST_CORE
+        // Fase 3.5 (Rust): crecimiento exponencial amortizado (antes +8 con copia total)
+        c_blocks = c_blocks ? c_blocks*2 : 8;
+        p_blocks = (blocklist_t*)box64_rust_blocks_ensure(c_blocks);
+        #else
         c_blocks += 4;
         p_blocks = (blocklist_t*)box_realloc(p_blocks, c_blocks*sizeof(blocklist_t));
+        #endif
         __sync_synchronize();
     }
     p_blocks[i].block = NULL;   // incase there is a re-entrance
@@ -1679,7 +1719,7 @@ int MmaplistAddBlock_internal(mmaplist_t* list, void* map, void* orig, size_t si
                         my_context->max_db_size = bl->x64_size;
                         dynarec_log(LOG_INFO, "BOX64 Dynarec: higher max_db=%d\n", my_context->max_db_size);
                     }
-                    rb_inc(my_context->db_sizes, bl->x64_size, bl->x64_size+1);
+                    db_sizes_inc(my_context->db_sizes, bl->x64_size);
                 }
             }
 
@@ -1687,7 +1727,7 @@ int MmaplistAddBlock_internal(mmaplist_t* list, void* map, void* orig, size_t si
         p = NEXT_BLOCK((blockmark_t*)p);
     }
     // add new block to rbtt_dynmem
-    rb_set_64(rbt_dynmem, (uintptr_t)map, (uintptr_t)map+size, (uintptr_t)list->chunks[i]);
+    dynmem_set((uintptr_t)map, (uintptr_t)map+size, (uintptr_t)list->chunks[i]);
 
     return 0;
 }
@@ -1749,7 +1789,7 @@ void DelMmaplist(mmaplist_t* list)
         if(list->chunks[i]->size) {
             cleanDBFromAddressRange((uintptr_t)list->chunks[i]->block, list->chunks[i]->size, 1);
             DeferFreeDynablockClearRange(list->chunks[i]->block, list->chunks[i]->size);
-            rb_unset(rbt_dynmem, (uintptr_t)list->chunks[i]->block, (uintptr_t)list->chunks[i]->block+list->chunks[i]->size);
+            dynmem_unset((uintptr_t)list->chunks[i]->block, (uintptr_t)list->chunks[i]->block+list->chunks[i]->size);
             // the blocklist_t "chunk" structure is port of the memory map, so grab info before freing the memory
             // also need to include back the blocklist_t that is excluded from the blocklist tracking
             void* addr = list->chunks[i]->block - sizeof(blocklist_t);
@@ -1778,7 +1818,7 @@ dynablock_t* FindDynablockFromNativeAddress(void* p)
 
     uintptr_t addr = (uintptr_t)p;
 
-    blocklist_t* bl = (blocklist_t*)rb_get_64(rbt_dynmem, addr);
+    blocklist_t* bl = (blocklist_t*)dynmem_get(addr);
     if(bl) {
         // browse the map allocation as a fallback
         blockmark_t* sub = (blockmark_t*)bl->block;
@@ -1879,7 +1919,7 @@ uintptr_t AllocDynarecMap(uintptr_t x64_addr, size_t size, int is_new)
 #endif
     setProtection_box((uintptr_t)p, allocsize, PROT_READ | PROT_WRITE | PROT_EXEC);
     list->chunks[i] = p;
-    rb_set_64(rbt_dynmem, (uintptr_t)p, (uintptr_t)p+allocsize, (uintptr_t)list->chunks[i]);
+    dynmem_set((uintptr_t)p, (uintptr_t)p+allocsize, (uintptr_t)list->chunks[i]);
     p = p + sizeof(blocklist_t);    // adjust pointer and size, to exclude blocklist_t itself
     allocsize-=sizeof(blocklist_t);
     list->chunks[i]->block = p;
@@ -1913,7 +1953,7 @@ void FreeDynarecMap(uintptr_t addr)
         return;
 
 
-    blocklist_t* bl = (blocklist_t*)rb_get_64(rbt_dynmem, addr);
+    blocklist_t* bl = (blocklist_t*)dynmem_get(addr);
 
     if(bl) {
         void* sub = (void*)(addr-sizeof(blockmark_t));
@@ -3590,7 +3630,11 @@ void init_custommem_helper(box64context_t* ctx)
     box64_ec_jmptable48 = getJumpTable48();
 #endif
     lockaddress = kh_init(lockaddress);
+#ifdef BOX64_WITH_RUST_CORE
+    rbt_dynmem_rust = box64_rust_u64map_new();
+#else
     rbt_dynmem = rbtree_init("rbt_dynmem");
+#endif
 #endif
     pthread_atfork(NULL, NULL, atfork_child_custommem);
     // init mapallmem list
@@ -3679,8 +3723,13 @@ void fini_custommem_helper(box64context_t *ctx)
     }
     kh_destroy(lockaddress, lockaddress);
     lockaddress = NULL;
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_u64map_free(rbt_dynmem_rust);
+    rbt_dynmem_rust = NULL;
+#else
     rbtree_delete(rbt_dynmem);
     rbt_dynmem = NULL;
+#endif
 #endif
 #ifdef BOX64_WITH_RUST_CORE
     box64_rust_prot_map_free(memprot_rust);
@@ -3717,7 +3766,12 @@ void fini_custommem_helper(box64context_t *ctx)
 
     for(int i=0; i<n_blocks; ++i)
         InternalMunmap(p_blocks[i].block, p_blocks[i].size);
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_blocks_free();
+    p_blocks = NULL;
+#else
     box_free(p_blocks);
+#endif
     last_block_index = -1;
     last_block_index_map64 = -1;
     last_block_index_map128 = -1;

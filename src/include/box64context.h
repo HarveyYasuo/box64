@@ -2,6 +2,9 @@
 #ifndef __BOX64CONTEXT_H_
 #define __BOX64CONTEXT_H_
 #include <stdint.h>
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 
 #include "mysignal.h"
 
@@ -190,7 +193,11 @@ typedef struct box64context_s {
     pthread_mutex_t     mutex_bridge;
     #endif
     uintptr_t           max_db_size;    // the biggest (in x86_64 instructions bytes) built dynablock
+#ifdef BOX64_WITH_RUST_CORE
+    Box64DbSizesMap*      db_sizes;
+#else
     rbtree_t*             db_sizes;
+#endif
 #define DB_ZOMBIE_SIZE 256
     struct dynablock_s* db_zombie[DB_ZOMBIE_SIZE];  // ring queue of invalidated blocks pending free
     int                 db_zombie_head;   // next write slot (also the oldest slot when full)

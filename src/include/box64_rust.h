@@ -11,7 +11,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 4
+#define BOX64_RUST_ABI_VERSION 5
 
 /**
  * Handle para `mapallmem` (flags `mem_flag_t` por rango).
@@ -25,6 +25,20 @@
  * C-mutex → Rust-mutex, sin deadlock posible.
  */
 typedef struct Box64AllMemMap Box64AllMemMap;
+
+/**
+ * Handle para `db_sizes`: conteo de dynablocks por tamaño x86.
+ * Sobre `RangeMap<u64>` con rangos unitarios `[size, size+1)` cuyo
+ * valor es el contador (misma representación que los nodos de `rb_inc`).
+ */
+typedef struct Box64DbSizesMap Box64DbSizesMap;
+
+/**
+ * Handle genérico de payload `u64` (punteros como enteros):
+ * usado para `rbt_dynmem` (chunk pointers) y `envmap` (mapping_t*).
+ * Misma protección que `Box64AllMemMap` (mutex reentrante interno).
+ */
+typedef struct Box64U64Map Box64U64Map;
 
 typedef struct RangeMap_u32 RangeMap_u32;
 
@@ -225,6 +239,32 @@ typedef struct Box64EnvConfig {
 typedef struct RangeMap_u32 Box64ProtMap;
 
 /**
+ * Callback de `rbtree_walk`: `(start, end, value, userdata)`.
+ */
+typedef void (*Box64DbSizesWalkCb)(uint64_t start, uint64_t end, uint64_t value, void *userdata);
+
+/**
+ * Espejo exacto de `blocklist_t` (src/custommem.c, sin BOX64EC):
+ * block, maxfree, size, first, lowest, type, is32bits (+ padding final).
+ */
+typedef struct Box64BlockEntry {
+    void *block;
+    uintptr_t maxfree;
+    uintptr_t size;
+    void *first;
+    uint32_t lowest;
+    /**
+     * En C se llama `type` (palabra reservada en Rust): solo importa el layout.
+     */
+    uint8_t typ;
+    uint8_t is32bits;
+    /**
+     * Padding explícito hasta 40 bytes (alineación 8 del struct).
+     */
+    uint8_t _pad[2];
+} Box64BlockEntry;
+
+/**
  * Returns the ABI version of the Rust core (see `BOX64_RUST_ABI_VERSION`).
  *
  * # Safety (C side)
@@ -402,3 +442,136 @@ int box64_rust_allmem_find_free_range(struct Box64AllMemMap *map,
                                       uint64_t size,
                                       uint64_t align_mask,
                                       uint64_t *out_result);
+
+/**
+ * Crea un mapa u64 vacío.
+ *
+ * # Safety (C side)
+ * No recibe punteros; siempre devuelve un handle válido.
+ */
+struct Box64U64Map *box64_rust_u64map_new(void);
+
+/**
+ * Libera un mapa u64 (nulo = no-op).
+ *
+ * # Safety (C side)
+ * `map` debe ser un puntero de `box64_rust_u64map_new` sin liberar aún.
+ */
+void box64_rust_u64map_free(struct Box64U64Map *map);
+
+/**
+ * `rb_set_64` sobre el mapa u64 (0 ok, -1 si nulo).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+int box64_rust_u64map_set(struct Box64U64Map *map, uint64_t start, uint64_t end, uint64_t value);
+
+/**
+ * `rb_unset` sobre el mapa u64 (0 ok, -1 si nulo).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+int box64_rust_u64map_unset(struct Box64U64Map *map, uint64_t start, uint64_t end);
+
+/**
+ * `rb_get_64` sobre el mapa u64 (0 si nulo o sin contenedor).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uint64_t box64_rust_u64map_get(struct Box64U64Map *map, uint64_t addr);
+
+/**
+ * `rb_get_end_64` sobre el mapa u64 (1 si contenido, 0 si no).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo; salidas válidas o nulas.
+ */
+int box64_rust_u64map_get_end(struct Box64U64Map *map,
+                              uint64_t addr,
+                              uint64_t *out_value,
+                              uint64_t *out_end);
+
+/**
+ * `rb_get_leftmost` sobre el mapa u64 (0 si nulo o vacío).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uint64_t box64_rust_u64map_leftmost(struct Box64U64Map *map);
+
+/**
+ * Crea un mapa `db_sizes` vacío.
+ *
+ * # Safety (C side)
+ * No recibe punteros; siempre devuelve un handle válido.
+ */
+struct Box64DbSizesMap *box64_rust_db_sizes_new(void);
+
+/**
+ * Libera un mapa `db_sizes` (nulo = no-op).
+ *
+ * # Safety (C side)
+ * `map` debe ser un puntero de `box64_rust_db_sizes_new` sin liberar aún.
+ */
+void box64_rust_db_sizes_free(struct Box64DbSizesMap *map);
+
+/**
+ * `rb_inc(db_sizes, size, size+1)`: devuelve el nuevo contador.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo (nulo devuelve el contador actual + 1 = 1 sin guardar).
+ */
+uint64_t box64_rust_db_sizes_inc(struct Box64DbSizesMap *map, uint64_t size);
+
+/**
+ * `rb_dec(db_sizes, size, size+1)`: devuelve el contador resultante.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uint64_t box64_rust_db_sizes_dec(struct Box64DbSizesMap *map, uint64_t size);
+
+/**
+ * `rb_get_rightmost(db_sizes)`: mayor tamaño con contador > 0.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uint64_t box64_rust_db_sizes_rightmost(struct Box64DbSizesMap *map);
+
+/**
+ * `rbtree_walk(db_sizes, cb, userdata)` en orden de tamaño ascendente.
+ * La foto de intervalos se toma antes de invocar el callback (sin lock).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo; `cb` válido o nulo.
+ */
+void box64_rust_db_sizes_walk(struct Box64DbSizesMap *map, Box64DbSizesWalkCb cb, void *userdata);
+
+/**
+ * Garantiza capacidad para al menos `capacity` entradas y devuelve el
+ * puntero base (estable hasta el próximo crecimiento). El crecimiento lo
+ * decide C (`c_blocks`); Rust solo reserva con amortización exponencial.
+ *
+ * # Safety (C side)
+ * El puntero devuelto es válido hasta la próxima llamada a esta función
+ * que crezca el Vec, o hasta `box64_rust_blocks_free`.
+ */
+struct Box64BlockEntry *box64_rust_blocks_ensure(uintptr_t capacity);
+
+/**
+ * Libera el buffer de bloques (equivalente al `box_free(p_blocks)` de C).
+ * Debe llamarse solo en el fini, sin hilos activos sobre el arreglo.
+ *
+ * # Safety (C side)
+ * Tras esta llamada, ningún puntero previo de `p_blocks` es válido.
+ */
+void box64_rust_blocks_free(void);
+
+/**
+ * Capacidad actual (solo para tests/depuración).
+ */
+uintptr_t box64_rust_blocks_capacity(void);

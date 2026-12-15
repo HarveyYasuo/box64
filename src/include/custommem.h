@@ -12,6 +12,18 @@ void unlockMmapMutex(void);
 // 1 si el rastreador `mapallmem` está inicializado (backend C o Rust).
 int custommem_mapallmem_active(void);
 
+// Fase 3.5 (Rust): db_sizes (conteo de dynablocks por tamaño) tras el mismo
+// shim en ambos backends. En C equivale a rb_inc/db_sizes, size, size+1.
+#ifdef BOX64_WITH_RUST_CORE
+#define db_sizes_inc(map, size)        box64_rust_db_sizes_inc((map), (size))
+#define db_sizes_dec(map, size)        box64_rust_db_sizes_dec((map), (size))
+#define db_sizes_rightmost(map)        box64_rust_db_sizes_rightmost((map))
+#else
+#define db_sizes_inc(map, size)        rb_inc((map), (size), (size)+1)
+#define db_sizes_dec(map, size)        rb_dec((map), (size), (size)+1)
+#define db_sizes_rightmost(map)        rb_get_rightmost((map))
+#endif
+
 void* customMalloc(size_t size);
 void* customMalloc32(size_t size);
 void* customCalloc(size_t n, size_t size);
