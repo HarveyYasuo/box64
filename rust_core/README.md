@@ -39,6 +39,13 @@ calientes ese sobrecoste se compense y se invierta en sesiones largas,
 que es justo lo que hay que seguir midiendo con cargas reales
 (juegos/benchmarks), no solo con `sleep`.
 
+Tras la **Fase 2.1** (mismo método, 4 corridas con Rust): RSS máx entre
+9 380 y 9 664 KiB (media ≈9 513 KiB, +1,2 % sobre la medida única de
+Fase 1). Los rangos se solapan con los del build plain (9 028–9 348 KiB)
+y el ruido entre corridas es de ±150 KiB: el parseo de entorno en Rust
+no añade una subida significativa, pero con esta carga mínima tampoco se
+puede afirmar que se mantenga ≤9 404 KiB en cada corrida.
+
 ## Compilar
 
 ### Desarrollo en x86_64 (este host)

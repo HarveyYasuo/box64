@@ -11,7 +11,198 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 1
+#define BOX64_RUST_ABI_VERSION 2
+
+/**
+ * Valores enteros/booleanos de las variables `BOX64_*` simples, espejo de
+ * los campos `int`/`int64_t` de `box64env_t`. Los flags `is_*_overridden`
+ * reproducen los bitfields de C campo a campo.
+ */
+typedef struct Box64EnvConfig {
+    int32_t aes;
+    int32_t allow_missing_libs;
+    int32_t cputype;
+    int32_t dlsym_error;
+    int32_t dump;
+    int32_t dynarec_aligned_atomics;
+    int32_t dynarec_alignment;
+    int32_t dynarec_bigblock;
+    int32_t dynarec_bleeding_edge;
+    int32_t dynarec_df;
+    int32_t dynarec_dirty;
+    int32_t dynarec_nohotpage;
+    int32_t dynarec_div0;
+    int32_t dynarec_dump;
+    int32_t dynarec_disasm;
+    int32_t dynarec_fastnan;
+    int32_t dynarec_fastround;
+    int32_t dynarec_forward;
+    int32_t dynarec_log;
+    int32_t dynarec_missing;
+    int32_t dynarec_nativeflags;
+    int32_t dynarec_pause;
+    int32_t dynarec_perf_map;
+    int32_t dynarec_safeflags;
+    int32_t dynarec_strongmem;
+    int32_t dynarec_tbb;
+    int32_t dynarec_test_nodup;
+    int32_t dynarec_test_nodump;
+    int32_t dynarec_trace;
+    int32_t dynarec_wait;
+    int32_t dynarec_x87double;
+    int32_t dynarec_interp_signal;
+    int32_t nodynarec_delay;
+    int32_t dynarec_noarch;
+    int32_t exit;
+    int32_t fix_64bit_inodes;
+    int32_t force_ld_preload;
+    int32_t ignoreint3;
+    int32_t inprocessgpu;
+    int32_t jitgdb;
+    int32_t jvm;
+    int32_t log;
+    int32_t new_maxcpu;
+    int32_t new_skipcpu;
+    int32_t mmap32;
+    int32_t nobanner;
+    int32_t nogtk;
+    int32_t nopulse;
+    int32_t noenvfiles;
+    int32_t nosandbox;
+    int32_t nosigsegv;
+    int32_t nosigill;
+    int32_t novulkan;
+    int32_t ondemand_steamui;
+    int32_t pclmulqdq;
+    int32_t prefer_emulated;
+    int32_t prefer_wrapped;
+    int32_t rdtsc_1ghz;
+    int32_t rdtsc_inv;
+    int32_t reserve_high;
+    int32_t cycle_log;
+    int32_t sdl2_jguid;
+    int32_t shaext;
+    int32_t showbt;
+    int32_t showsegv;
+    int32_t sse_flushto0;
+    int32_t sse42;
+    int32_t steam_vulkan;
+    int32_t sync_rounding;
+    int32_t trace_regsdiff;
+    int32_t trace_emm;
+    int64_t start_cnt;
+    int32_t trace_xmm;
+    int32_t unity;
+    int32_t unityplayer;
+    int32_t wrap_egl;
+    int32_t x11glx;
+    int32_t x11sync;
+    int32_t x11threads;
+    int32_t x87_no80bits;
+    int32_t nopersona32bits;
+    int32_t novulkanoverlay;
+    int32_t dynacache_compress;
+    int32_t dynacache_limit;
+    int32_t dynacache_min;
+    int32_t avx;
+    int32_t dynarec;
+    int32_t dynacache;
+    int32_t dynarec_callret;
+    uint8_t is_aes_overridden;
+    uint8_t is_allow_missing_libs_overridden;
+    uint8_t is_cputype_overridden;
+    uint8_t is_dlsym_error_overridden;
+    uint8_t is_dump_overridden;
+    uint8_t is_dynarec_aligned_atomics_overridden;
+    uint8_t is_dynarec_alignment_overridden;
+    uint8_t is_dynarec_bigblock_overridden;
+    uint8_t is_dynarec_bleeding_edge_overridden;
+    uint8_t is_dynarec_df_overridden;
+    uint8_t is_dynarec_dirty_overridden;
+    uint8_t is_dynarec_nohotpage_overridden;
+    uint8_t is_dynarec_div0_overridden;
+    uint8_t is_dynarec_dump_overridden;
+    uint8_t is_dynarec_disasm_overridden;
+    uint8_t is_dynarec_fastnan_overridden;
+    uint8_t is_dynarec_fastround_overridden;
+    uint8_t is_dynarec_forward_overridden;
+    uint8_t is_dynarec_log_overridden;
+    uint8_t is_dynarec_missing_overridden;
+    uint8_t is_dynarec_nativeflags_overridden;
+    uint8_t is_dynarec_pause_overridden;
+    uint8_t is_dynarec_perf_map_overridden;
+    uint8_t is_dynarec_safeflags_overridden;
+    uint8_t is_dynarec_strongmem_overridden;
+    uint8_t is_dynarec_tbb_overridden;
+    uint8_t is_dynarec_test_nodup_overridden;
+    uint8_t is_dynarec_test_nodump_overridden;
+    uint8_t is_dynarec_trace_overridden;
+    uint8_t is_dynarec_wait_overridden;
+    uint8_t is_dynarec_x87double_overridden;
+    uint8_t is_dynarec_interp_signal_overridden;
+    uint8_t is_nodynarec_delay_overridden;
+    uint8_t is_dynarec_noarch_overridden;
+    uint8_t is_exit_overridden;
+    uint8_t is_fix_64bit_inodes_overridden;
+    uint8_t is_force_ld_preload_overridden;
+    uint8_t is_ignoreint3_overridden;
+    uint8_t is_inprocessgpu_overridden;
+    uint8_t is_jitgdb_overridden;
+    uint8_t is_jvm_overridden;
+    uint8_t is_log_overridden;
+    uint8_t is_new_maxcpu_overridden;
+    uint8_t is_new_skipcpu_overridden;
+    uint8_t is_mmap32_overridden;
+    uint8_t is_nobanner_overridden;
+    uint8_t is_nogtk_overridden;
+    uint8_t is_nopulse_overridden;
+    uint8_t is_noenvfiles_overridden;
+    uint8_t is_nosandbox_overridden;
+    uint8_t is_nosigsegv_overridden;
+    uint8_t is_nosigill_overridden;
+    uint8_t is_novulkan_overridden;
+    uint8_t is_ondemand_steamui_overridden;
+    uint8_t is_pclmulqdq_overridden;
+    uint8_t is_prefer_emulated_overridden;
+    uint8_t is_prefer_wrapped_overridden;
+    uint8_t is_rdtsc_1ghz_overridden;
+    uint8_t is_rdtsc_inv_overridden;
+    uint8_t is_reserve_high_overridden;
+    uint8_t is_cycle_log_overridden;
+    uint8_t is_sdl2_jguid_overridden;
+    uint8_t is_shaext_overridden;
+    uint8_t is_showbt_overridden;
+    uint8_t is_showsegv_overridden;
+    uint8_t is_sse_flushto0_overridden;
+    uint8_t is_sse42_overridden;
+    uint8_t is_steam_vulkan_overridden;
+    uint8_t is_sync_rounding_overridden;
+    uint8_t is_trace_regsdiff_overridden;
+    uint8_t is_trace_emm_overridden;
+    uint8_t is_start_cnt_overridden;
+    uint8_t is_trace_xmm_overridden;
+    uint8_t is_unity_overridden;
+    uint8_t is_unityplayer_overridden;
+    uint8_t is_wrap_egl_overridden;
+    uint8_t is_x11glx_overridden;
+    uint8_t is_x11sync_overridden;
+    uint8_t is_x11threads_overridden;
+    uint8_t is_x87_no80bits_overridden;
+    uint8_t is_nopersona32bits_overridden;
+    uint8_t is_novulkanoverlay_overridden;
+    uint8_t is_dynacache_compress_overridden;
+    uint8_t is_dynacache_limit_overridden;
+    uint8_t is_dynacache_min_overridden;
+    uint8_t is_avx_overridden;
+    uint8_t is_dynarec_overridden;
+    uint8_t is_dynacache_overridden;
+    uint8_t is_dynarec_callret_overridden;
+    /**
+     * 1 si algún campo simple fue sobrescrito desde el entorno
+     * (equivalente a `box64env.is_any_overridden` para esta familia).
+     */
+    uint8_t any_overridden;
+} Box64EnvConfig;
 
 /**
  * Returns the ABI version of the Rust core (see `BOX64_RUST_ABI_VERSION`).
@@ -47,3 +238,14 @@ int box64_rust_core_version(char *buf, uintptr_t buf_len);
  * `value` must point to `len` readable bytes, or be null with `len == 0`.
  */
 int box64_rust_parse_bool(const char *value, uintptr_t len);
+
+/**
+ * Rellena `out_cfg` desde el entorno del proceso. C pasa los defaults ya
+ * copiados en el struct; aquí solo se sobrescribe lo presente.
+ *
+ * # Safety (C side)
+ * `out_cfg` debe ser un puntero válido a un `Box64EnvConfig` (o nulo, en
+ * cuyo caso no se hace nada). No se deben crear dos referencias mutables
+ * concurrentes al mismo struct.
+ */
+void box64_rust_load_env_config(struct Box64EnvConfig *out_cfg);

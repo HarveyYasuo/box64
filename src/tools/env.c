@@ -22,6 +22,9 @@
 #include "wine_tools.h"
 #include "pe_tools.h"
 #include "dynacache.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "env_private.h"
 #include "cpumask.h"
 
@@ -697,6 +700,23 @@ void LoadEnvVariables()
 #undef ADDRESS
 #undef STRING
 #endif
+#if defined(BOX64_WITH_RUST_CORE) && !defined(_WIN32)
+    // Fase 2.1 (Rust): snapshot de los defaults recién calculados. Rust
+    // los usará como valores por defecto al parsear el entorno; STRING y
+    // ADDRESS no se migran todavía y siguen gestionándose en C abajo.
+    Box64EnvConfig rust_cfg = {0};
+#define INTEGER(NAME, name, default, min, max, wine, dynacache) rust_cfg.name = default;
+#define INTEGER64(NAME, name, default, wine, dynacache)         rust_cfg.name = default;
+#define BOOLEAN(NAME, name, default, wine, dynacache)           rust_cfg.name = default;
+#define ADDRESS(NAME, name, wine, dynacache)
+#define STRING(NAME, name, wine, dynacache)
+    ENVSUPER()
+#undef INTEGER
+#undef INTEGER64
+#undef BOOLEAN
+#undef ADDRESS
+#undef STRING
+#endif
     char* p;
     // load env vars from GetEnv()
 
@@ -754,6 +774,37 @@ void LoadEnvVariables()
 #undef BOOLEAN
 #undef ADDRESS
 #undef STRING
+#if defined(BOX64_WITH_RUST_CORE) && !defined(_WIN32)
+    // Fase 2.1 (Rust): el núcleo Rust re-parsea las variables simples
+    // (BOOLEAN/INTEGER/INTEGER64) desde el entorno sin asignar memoria y
+    // sobrescribe valores y flags de overridden. STRING/ADDRESS ya
+    // quedaron aplicados por la pasada C de arriba.
+    box64_rust_load_env_config(&rust_cfg);
+#define INTEGER(NAME, name, default, min, max, wine, dynacache) \
+    {                                                           \
+        box64env.name = rust_cfg.name;                          \
+        box64env.is_##name##_overridden = rust_cfg.is_##name##_overridden; \
+    }
+#define INTEGER64(NAME, name, default, wine, dynacache) \
+    {                                                   \
+        box64env.name = rust_cfg.name;                  \
+        box64env.is_##name##_overridden = rust_cfg.is_##name##_overridden; \
+    }
+#define BOOLEAN(NAME, name, default, wine, dynacache) \
+    {                                                 \
+        box64env.name = rust_cfg.name;                \
+        box64env.is_##name##_overridden = rust_cfg.is_##name##_overridden; \
+    }
+#define ADDRESS(NAME, name, wine, dynacache)
+#define STRING(NAME, name, wine, dynacache)
+    ENVSUPER()
+#undef INTEGER
+#undef INTEGER64
+#undef BOOLEAN
+#undef ADDRESS
+#undef STRING
+    if (rust_cfg.any_overridden) box64env.is_any_overridden = 1;
+#endif
     applyCustomRules();
 }
 
