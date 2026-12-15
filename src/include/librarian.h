@@ -6,7 +6,12 @@
 typedef struct lib_s lib_t;
 typedef struct bridge_s bridge_t;
 typedef struct library_s library_t;
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+typedef Box64VerSymbolsMap kh_mapsymbols_t;
+#else
 typedef struct kh_mapsymbols_s kh_mapsymbols_t;
+#endif
 typedef struct dlprivate_s dlprivate_t;
 typedef struct box64context_s  box64context_t;
 typedef struct x64emu_s x64emu_t;

@@ -8,7 +8,14 @@
 
 typedef struct versymbols_s versymbols_t;
 
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+// Fase 5.2 (Rust): el mapa vive en box64_rust (Box64VerSymbolsMap).
+// El typedef conserva el nombre kh_mapsymbols_t para no tocar llamantes.
+typedef Box64VerSymbolsMap kh_mapsymbols_t;
+#else
 KHASH_MAP_DECLARE_STR(mapsymbols, versymbols_t)
+#endif
 
 kh_mapsymbols_t* NewMapSymbols(void);
 void FreeMapSymbols(kh_mapsymbols_t** map);

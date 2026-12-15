@@ -113,15 +113,31 @@ int NbDot(const char* name)
 void WrappedLib_CommonInit(library_t *lib) {
     lib->w.bridge = NewBridge();
 
+#ifdef BOX64_WITH_RUST_CORE
+    lib->w.symbolmap = box64_rust_symbolmap_new();
+#else
     lib->w.symbolmap = kh_init(symbolmap);
+#endif
+#ifdef BOX64_WITH_RUST_CORE
+    lib->w.wsymbolmap = box64_rust_symbolmap_new();
+#else
     lib->w.wsymbolmap = kh_init(symbolmap);
+#endif
 #ifdef BOX64_WITH_RUST_CORE
     lib->w.mysymbolmap = box64_rust_symbolmap_new();
 #else
     lib->w.mysymbolmap = kh_init(symbolmap);
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+    lib->w.wmysymbolmap = box64_rust_symbolmap_new();
+#else
     lib->w.wmysymbolmap = kh_init(symbolmap);
+#endif
+#ifdef BOX64_WITH_RUST_CORE
+    lib->w.stsymbolmap = box64_rust_symbolmap_new();
+#else
     lib->w.stsymbolmap = kh_init(symbolmap);
+#endif
     lib->w.symbol2map = kh_init(symbol2map);
     lib->w.datamap = kh_init(datamap);
     lib->w.wdatamap = kh_init(datamap);
@@ -701,10 +717,20 @@ void Free1Library(library_t **the_lib, x64emu_t* emu)
     box_free(lib->path);
 
     if(lib_type == LIB_WRAPPED) {
+#ifdef BOX64_WITH_RUST_CORE
+        if(lib->w.symbolmap)
+            box64_rust_symbolmap_free(lib->w.symbolmap);
+#else
         if(lib->w.symbolmap)
             kh_destroy(symbolmap, lib->w.symbolmap);
+#endif
+#ifdef BOX64_WITH_RUST_CORE
+        if(lib->w.wsymbolmap)
+            box64_rust_symbolmap_free(lib->w.wsymbolmap);
+#else
         if(lib->w.wsymbolmap)
             kh_destroy(symbolmap, lib->w.wsymbolmap);
+#endif
         if(lib->w.datamap)
             kh_destroy(datamap, lib->w.datamap);
         if(lib->w.wdatamap)
@@ -718,10 +744,20 @@ void Free1Library(library_t **the_lib, x64emu_t* emu)
         if(lib->w.mysymbolmap)
             kh_destroy(symbolmap, lib->w.mysymbolmap);
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+        if(lib->w.wmysymbolmap)
+            box64_rust_symbolmap_free(lib->w.wmysymbolmap);
+#else
         if(lib->w.wmysymbolmap)
             kh_destroy(symbolmap, lib->w.wmysymbolmap);
+#endif
+#ifdef BOX64_WITH_RUST_CORE
+        if(lib->w.stsymbolmap)
+            box64_rust_symbolmap_free(lib->w.stsymbolmap);
+#else
         if(lib->w.stsymbolmap)
             kh_destroy(symbolmap, lib->w.stsymbolmap);
+#endif
         if(lib->w.symbol2map)
             kh_destroy(symbol2map, lib->w.symbol2map);
     }
@@ -1011,6 +1047,39 @@ static int getSymbolInSymbolMaps(library_t*lib, const char* name, int noweak, ui
     }
 #endif
     // check in stsymbolmap (return struct...)
+#ifdef BOX64_WITH_RUST_CORE
+    {
+        Box64Symbol1Value sv;
+        if(box64_rust_symbolmap_get(lib->w.stsymbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv)==1) {
+            if(!sv.resolved) {
+                char buff[200];
+                if(lib->w.altmy)
+                    strcpy(buff, lib->w.altmy);
+                else
+                    strcpy(buff, box64_is32bits?"my32_":"my_");
+                strcat(buff, name);
+                #ifdef STATICBUILD
+                symbol = (void*)sv.addr;
+                #else
+                symbol = dlsym(my_context->box64lib, buff);
+                #endif
+                if(!symbol) {
+                    printf_log(LOG_NONE, "Warning, function %s not found\n", buff);
+                    return 0;
+                }
+                sv.addr = AddCheckBridge(lib->w.bridge, (wrapper_t)(uintptr_t)sv.w, symbol, box64_is32bits?4:sizeof(void*), name);
+                sv.resolved = 1;
+                box64_rust_symbolmap_insert(lib->w.stsymbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv);
+            }
+            *addr = sv.addr;
+            *size = sizeof(void*);
+            *weak = 0;
+            return 1;
+        }
+    }
+
+#else
+    // check in stsymbolmap (return struct...)
     k = kh_get_with_hash(symbolmap, lib->w.stsymbolmap, name, hash);
     if (k!=kh_end(lib->w.stsymbolmap)) {
         symbol1_t *s = &kh_value(lib->w.stsymbolmap, k);
@@ -1038,6 +1107,49 @@ static int getSymbolInSymbolMaps(library_t*lib, const char* name, int noweak, ui
         *weak = 0;
         return 1;
     }
+#endif
+
+    // check in symbolmap
+#ifdef BOX64_WITH_RUST_CORE
+    {
+        Box64Symbol1Value sv;
+        if(box64_rust_symbolmap_get(lib->w.symbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv)==1) {
+            if(!sv.resolved) {
+                #ifdef STATICBUILD
+                symbol = (void*)sv.addr;
+                #else
+                symbol = dlsym(lib->w.lib, name);
+                if(!symbol && lib->w.altprefix) {
+                    char newname[200];
+                    strcpy(newname, lib->w.altprefix);
+                    strcat(newname, name);
+                    symbol = dlsym(lib->w.lib, newname);
+                }
+                if(!symbol)
+                    symbol = GetNativeSymbolUnversioned(lib->w.lib, name);
+                if(!symbol && lib->w.altprefix) {
+                    char newname[200];
+                    strcpy(newname, lib->w.altprefix);
+                    strcat(newname, name);
+                    symbol = GetNativeSymbolUnversioned(lib->w.lib, newname);
+                }
+                #endif
+                if(!symbol) {
+                    printf_dump(LOG_INFO, "Warning, function %s not found in lib %s\n", name, lib->name);
+                    return 0;
+                }
+                sv.addr = AddCheckBridge(lib->w.bridge, (wrapper_t)(uintptr_t)sv.w, symbol, 0, name);
+                sv.resolved = 1;
+                box64_rust_symbolmap_insert(lib->w.symbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv);
+            }
+            *addr = sv.addr;
+            *size = sizeof(void*);
+            *weak = 0;
+            return 1;
+        }
+    }
+
+#else
     // check in symbolmap
     k = kh_get_with_hash(symbolmap, lib->w.symbolmap, name, hash);
     if (k!=kh_end(lib->w.symbolmap)) {
@@ -1074,7 +1186,48 @@ static int getSymbolInSymbolMaps(library_t*lib, const char* name, int noweak, ui
         *weak = 0;
         return 1;
     }
+#endif
+
     if(!noweak) {
+        // check in wmysymbolmap
+#ifdef BOX64_WITH_RUST_CORE
+        {
+            Box64Symbol1Value sv;
+            if(box64_rust_symbolmap_get(lib->w.wmysymbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv)==1) {
+                if(!sv.resolved) {
+                    char buff[200];
+                    if(lib->w.altmy)
+                        strcpy(buff, lib->w.altmy);
+                    else
+                        strcpy(buff, box64_is32bits?"my32_":"my_");
+                    strcat(buff, name);
+                    #ifdef STATICBUILD
+                    symbol = (void*)sv.addr;
+                    #else
+                    symbol = dlsym(my_context->box64lib, buff);
+                    #endif
+                    if(!symbol) {
+                        printf_log(LOG_NONE, "Warning, function %s not found\n", buff);
+                        return 0;
+                    }
+                    void* s2 = dlsym(lib->w.lib, name);
+                    if(s2) {
+                        sv.addr = AddCheckBridge2(lib->w.bridge, (wrapper_t)(uintptr_t)sv.w, symbol, s2, 0, name);
+                        // don't resolve the symbol here, it may change
+                    } else {
+                        sv.addr = AddCheckBridge(lib->w.bridge, (wrapper_t)(uintptr_t)sv.w, symbol, 0, name);
+                        sv.resolved = 1;
+                    }
+                    box64_rust_symbolmap_insert(lib->w.wmysymbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv);
+                }
+                *addr = sv.addr;
+                *size = sizeof(void*);
+                *weak = 1;
+                return 1;
+            }
+        }
+
+#else
         // check in wmysymbolmap
         khint_t k = kh_get_with_hash(symbolmap, lib->w.wmysymbolmap, name, hash);
         if (k!=kh_end(lib->w.wmysymbolmap)) {
@@ -1109,6 +1262,48 @@ static int getSymbolInSymbolMaps(library_t*lib, const char* name, int noweak, ui
             *weak = 1;
             return 1;
         }
+#endif
+
+#ifdef BOX64_WITH_RUST_CORE
+        {
+            Box64Symbol1Value sv;
+            if(box64_rust_symbolmap_get(lib->w.wsymbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv)==1) {
+                if(!sv.resolved) {
+                    #ifdef STATICBUILD
+                    symbol = (void*)sv.addr;
+                    #else
+                    symbol = dlsym(lib->w.lib, name);
+                    if(!symbol && lib->w.altprefix) {
+                        char newname[200];
+                        strcpy(newname, lib->w.altprefix);
+                        strcat(newname, name);
+                        symbol = dlsym(lib->w.lib, newname);
+                    }
+                    if(!symbol)
+                        symbol = GetNativeSymbolUnversioned(lib->w.lib, name);
+                    if(!symbol && lib->w.altprefix) {
+                        char newname[200];
+                        strcpy(newname, lib->w.altprefix);
+                        strcat(newname, name);
+                        symbol = GetNativeSymbolUnversioned(lib->w.lib, newname);
+                    }
+                    #endif
+                    if(!symbol) {
+                        printf_dump(LOG_INFO, "Warning, function %s not found in lib %s\n", name, lib->name);
+                        return 0;
+                    }
+                    sv.addr = AddCheckBridge(lib->w.bridge, (wrapper_t)(uintptr_t)sv.w, symbol, 0, name);
+                    sv.resolved = 1;
+                    box64_rust_symbolmap_insert(lib->w.wsymbolmap, (const uint8_t*)name, strlen(name), NULL, 0, &sv);
+                }
+                *addr = sv.addr;
+                *size = sizeof(void*);
+                *weak = 1;
+                return 1;
+            }
+        }
+
+#else
         k = kh_get_with_hash(symbolmap, lib->w.wsymbolmap, name, hash);
         if (k!=kh_end(lib->w.wsymbolmap)) {
             symbol1_t *s = &kh_value(lib->w.wsymbolmap, k);
@@ -1144,6 +1339,8 @@ static int getSymbolInSymbolMaps(library_t*lib, const char* name, int noweak, ui
             *weak = 1;
             return 1;
         }
+#endif
+
     }
     // check in symbol2map
     //

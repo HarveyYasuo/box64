@@ -181,6 +181,14 @@ RSS máx plain 115 756 / 117 444 KiB vs Rust 101 480 / 125 112 KiB
 `main` sysv=473086/gnu=2090499946, `printf` sysv=125371814/gnu=359345080,
 `_ZdlPv` sysv=105951606/gnu=3960365556, `GLIBC_2.2.5` sysv=157882997/gnu=1114838458.
 
+**Fase 5.2:** `ctest` 60/60 en ambas builds. Estrés interleaved: CPU user
+plain 0,08/0,14 s vs Rust 0,16/0,09 s (paridad); RSS máx plain
+109 384 / 116 352 KiB vs Rust 121 440 / 126 924 KiB (solapados con las
+semanas anteriores de mediciones). La condición de rango de
+`GetSymbolName` se porta tal cual de C (`offs >= addr && offs+sz < addr`,
+insatisfactible en la práctica) para no cambiar comportamiento en esta
+fase; corregirla sería un cambio de comportamiento aparte.
+
 ## Compilar
 
 ### Desarrollo en x86_64 (este host)

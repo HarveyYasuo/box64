@@ -12,7 +12,11 @@
 typedef struct lib_s            lib_t;
 typedef struct bridge_s         bridge_t;
 typedef struct elfheader_s      elfheader_t;
+#ifdef BOX64_WITH_RUST_CORE
+typedef Box64VerSymbolsMap kh_mapsymbols_t;
+#else
 typedef struct kh_mapsymbols_s  kh_mapsymbols_t;
+#endif
 typedef struct x64emu_s         x64emu_t;
 
 typedef void (*wrapper_t)(x64emu_t* emu, uintptr_t fnc);
@@ -57,15 +61,31 @@ typedef struct wlib_s {
     void*           priv;       // actual private
     char*           altprefix;  // if function names are mangled..
     needed_libs_t*  needed;
+#ifdef BOX64_WITH_RUST_CORE
+    Box64SymbolMap  *symbolmap;
+#else
     kh_symbolmap_t  *symbolmap;
+#endif
+#ifdef BOX64_WITH_RUST_CORE
+    Box64SymbolMap  *wsymbolmap;
+#else
     kh_symbolmap_t  *wsymbolmap;
+#endif
 #ifdef BOX64_WITH_RUST_CORE
     Box64SymbolMap  *mysymbolmap;
 #else
     kh_symbolmap_t  *mysymbolmap;
 #endif
+#ifdef BOX64_WITH_RUST_CORE
+    Box64SymbolMap  *wmysymbolmap;
+#else
     kh_symbolmap_t  *wmysymbolmap;
+#endif
+#ifdef BOX64_WITH_RUST_CORE
+    Box64SymbolMap  *stsymbolmap;
+#else
     kh_symbolmap_t  *stsymbolmap;
+#endif
     kh_symbol2map_t *symbol2map;
     kh_datamap_t    *datamap;
     kh_datamap_t    *wdatamap;

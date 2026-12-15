@@ -94,6 +94,11 @@ typedef struct Box64SymbolMap Box64SymbolMap;
  */
 typedef struct Box64U64Map Box64U64Map;
 
+/**
+ * Mapa nombre -> versiones de ese símbolo (espejo de `kh_mapsymbols_t`).
+ */
+typedef struct Box64VerSymbolsMap Box64VerSymbolsMap;
+
 typedef struct RangeMap_u32 RangeMap_u32;
 
 /**
@@ -858,3 +863,75 @@ int box64_rust_symbolmap_get(struct Box64SymbolMap *map,
  * `map` válido o nulo.
  */
 uintptr_t box64_rust_symbolmap_len(struct Box64SymbolMap *map);
+
+/**
+ * Crea un `kh_mapsymbols_t` vacío (backend Rust).
+ *
+ * # Safety (C side)
+ * No recibe punteros; siempre devuelve un handle válido.
+ */
+struct Box64VerSymbolsMap *box64_rust_versymbols_new(void);
+
+/**
+ * Libera el mapa (nulo = no-op).
+ *
+ * # Safety (C side)
+ * `map` debe ser de `box64_rust_versymbols_new` sin liberar aún.
+ */
+void box64_rust_versymbols_free(struct Box64VerSymbolsMap *map);
+
+/**
+ * `AddSymbol`/`AddUniqueSymbol`: devuelve 1 si añadió registro nuevo.
+ *
+ * # Safety (C side)
+ * `map`/`name` válidos; `vername` C string válida o nula. Las claves se
+ * copian: el llamante puede liberar sus buffers tras la llamada.
+ */
+int box64_rust_versymbols_add(struct Box64VerSymbolsMap *map,
+                              const char *name,
+                              uint64_t addr,
+                              uint32_t sz,
+                              int32_t ver,
+                              const char *vername,
+                              int veropt,
+                              int unique);
+
+/**
+ * `ForceUpdateSymbol`.
+ *
+ * # Safety (C side)
+ * `map`/`name` válidos.
+ */
+void box64_rust_versymbols_force_update(struct Box64VerSymbolsMap *map,
+                                        const char *name,
+                                        uint64_t addr,
+                                        uint32_t sz);
+
+/**
+ * `FindSymbol` / parte común de `Get*SymbolStartEnd`: 1 si hay match
+ * (`*out_start`/`*out_end` rellenados), 0 si no.
+ *
+ * # Safety (C side)
+ * `map`/`name` válidos o nulos; `vername` válido o nulo; salidas válidas o nulas.
+ */
+int box64_rust_versymbols_find(struct Box64VerSymbolsMap *map,
+                               const char *name,
+                               int32_t ver,
+                               const char *vername,
+                               int local,
+                               int veropt,
+                               uint64_t size,
+                               uint64_t *out_start,
+                               uint64_t *out_end);
+
+/**
+ * `GetSymbolName`: busca por dirección. Devuelve puntero al nombre
+ * (C string poseída por el mapa) o nulo. La condición de rango reproduce
+ * la de C tal cual (`offs >= addr && offs+sz < addr`), aunque sea
+ * insatisfactible en la práctica: la paridad manda en esta fase.
+ */
+const char *box64_rust_versymbols_name_at(struct Box64VerSymbolsMap *map,
+                                          uint64_t addr,
+                                          uint64_t *out_start,
+                                          uint32_t *out_sz,
+                                          const char **out_vername);

@@ -7,7 +7,12 @@
 #include "khash.h"
 
 typedef struct box64context_s box64context_t;
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+typedef Box64VerSymbolsMap kh_mapsymbols_t;
+#else
 typedef struct kh_mapsymbols_s kh_mapsymbols_t;
+#endif
 
 typedef char* cstr_t;
 

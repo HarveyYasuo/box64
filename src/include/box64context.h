@@ -37,7 +37,11 @@ typedef struct bridge_s bridge_t;
 typedef struct dlprivate_s dlprivate_t;
 typedef struct kh_symbolmap_s kh_symbolmap_t;
 typedef struct kh_defaultversion_s kh_defaultversion_t;
+#ifdef BOX64_WITH_RUST_CORE
+typedef Box64VerSymbolsMap kh_mapsymbols_t;
+#else
 typedef struct kh_mapsymbols_s kh_mapsymbols_t;
+#endif
 typedef struct library_s library_t;
 typedef struct linkmap_s linkmap_t;
 typedef struct linkmap32_s linkmap32_t;

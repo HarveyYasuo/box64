@@ -329,6 +329,428 @@ pub unsafe extern "C" fn box64_rust_symbolmap_len(map: *mut Box64SymbolMap) -> u
     }
 }
 
+// ---------------------------------------------------------------------------
+// Fase 5.2: versymbols (nombre -> lista de versiones) + MatchVersion
+// ---------------------------------------------------------------------------
+
+/// Clave propia y terminada en NUL (copia independiente de buffers
+/// potencialmente descargables: .dynstr de una librería con dlclose).
+/// Se busca por `&[u8]` sin construir otra copia.
+#[derive(Debug, Clone)]
+struct OwnedSymName(std::ffi::CString);
+
+impl core::hash::Hash for OwnedSymName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write(self.0.as_bytes());
+    }
+}
+
+impl PartialEq for OwnedSymName {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_bytes() == other.0.as_bytes()
+    }
+}
+impl Eq for OwnedSymName {}
+
+/// Clave de sondeo para lookups: copia corta solo en la ruta de
+/// resolución (carga de librerías), nunca en rutas calientes de ejecución.
+fn probe_key(name: &[u8]) -> OwnedSymName {
+    OwnedSymName(std::ffi::CString::new(name).unwrap_or_default())
+}
+
+/// Una versión de un símbolo (espejo de `versymbol_t` de symbols.c).
+#[derive(Debug, Clone)]
+pub struct VerSymbol {
+    pub version: i32, // -1 sin versión, 0 local, 1 global, >1 versionado
+    pub veropt: i32,
+    pub vername: Option<Box<std::ffi::CString>>, // copia propia (anti-dangling)
+    pub offs: u64,
+    pub sz: u32,
+}
+
+/// Mapa nombre -> versiones de ese símbolo (espejo de `kh_mapsymbols_t`).
+pub struct Box64VerSymbolsMap {
+    inner: ReentrantMutex<HashMap<OwnedSymName, Vec<VerSymbol>, FnvBuildHasher>>,
+}
+
+fn same_version(s: &VerSymbol, ver: i32, vername: Option<&[u8]>, veropt: bool) -> bool {
+    if ver < 2 && s.veropt != 0 {
+        return true;
+    }
+    if ver < 2 {
+        return s.version == ver;
+    }
+    if veropt && s.version < 2 {
+        return true;
+    }
+    match (&s.vername, vername) {
+        (Some(existing), Some(wanted)) => existing.as_bytes() == wanted,
+        _ => false,
+    }
+}
+
+fn find_by<'a>(syms: &'a [VerSymbol], size: u64, pred: impl Fn(&VerSymbol) -> bool) -> Option<&'a VerSymbol> {
+    syms.iter()
+        .find(|s| pred(s) && (size == 0 || size as u32 == s.sz))
+}
+
+fn find_local<'a>(syms: &'a [VerSymbol], size: u64) -> Option<&'a VerSymbol> {
+    find_by(syms, size, |s| s.version == 0)
+}
+fn find_no_version<'a>(syms: &'a [VerSymbol], size: u64) -> Option<&'a VerSymbol> {
+    find_by(syms, size, |s| s.version == -1)
+}
+fn find_global<'a>(syms: &'a [VerSymbol], size: u64) -> Option<&'a VerSymbol> {
+    find_by(syms, size, |s| {
+        s.version == 1 || (s.version > 1 && s.veropt != 0)
+    })
+}
+fn find_named<'a>(syms: &'a [VerSymbol], size: u64, vername: Option<&[u8]>) -> Option<&'a VerSymbol> {
+    let vername = vername?;
+    find_by(syms, size, |s| match &s.vername {
+        Some(v) => v.as_bytes() == vername,
+        None => false,
+    })
+}
+
+/// Port exacto de `MatchVersion` (symbols.c), incluido el orden de
+/// cascada ver=0/-1/-2/1/veropt/nombre. Devuelve el índice elegido.
+pub fn match_version_index(
+    syms: &[VerSymbol],
+    ver: i32,
+    vername: Option<&[u8]>,
+    size: u64,
+    local: bool,
+    veropt: bool,
+) -> Option<usize> {
+    if syms.is_empty() {
+        return None;
+    }
+    let pos = |sym: Option<&VerSymbol>| sym.map(|s| s as *const VerSymbol as usize);
+    let idx = |sym: Option<&VerSymbol>| -> Option<usize> {
+        sym.map(|target| syms.iter().position(|s| std::ptr::eq(s, target)).unwrap())
+    };
+    let _ = pos;
+    match ver {
+        0 | -1 => {
+            if local {
+                if let Some(i) = idx(find_local(syms, size)) {
+                    return Some(i);
+                }
+            }
+            if let Some(i) = idx(find_no_version(syms, size)) {
+                return Some(i);
+            }
+            idx(find_global(syms, size))
+        }
+        -2 => {
+            if local {
+                if let Some(i) = idx(find_local(syms, size)) {
+                    return Some(i);
+                }
+            }
+            idx(find_global(syms, size))
+        }
+        1 => {
+            if local {
+                if let Some(i) = idx(find_local(syms, size)) {
+                    return Some(i);
+                }
+            }
+            if let Some(i) = idx(find_global(syms, size)) {
+                return Some(i);
+            }
+            idx(find_no_version(syms, size))
+        }
+        _ => {
+            if veropt && ver > 1 {
+                if let Some(i) = idx(find_global(syms, size)) {
+                    return Some(i);
+                }
+            }
+            if let Some(i) = idx(find_named(syms, size, vername)) {
+                return Some(i);
+            }
+            if local {
+                return idx(find_local(syms, size));
+            }
+            None
+        }
+    }
+}
+
+impl Box64VerSymbolsMap {
+    pub fn new() -> Self {
+        Box64VerSymbolsMap {
+            inner: ReentrantMutex::new(HashMap::with_hasher(FnvBuildHasher)),
+        }
+    }
+
+    fn lock(&self) -> ReentrantGuard<'_, HashMap<OwnedSymName, Vec<VerSymbol>, FnvBuildHasher>> {
+        self.inner.lock()
+    }
+
+    fn owned(name: &[u8]) -> OwnedSymName {
+        // `name` viene de una C string (sin NUL interior) por contrato.
+        OwnedSymName(std::ffi::CString::new(name).unwrap_or_default())
+    }
+
+    /// `AddSymbol` (unique=false) / `AddUniqueSymbol` (unique=true).
+    /// Devuelve true si se añadió un registro nuevo.
+    pub fn add(
+        &self,
+        name: &[u8],
+        addr: u64,
+        sz: u32,
+        ver: i32,
+        vername: Option<&[u8]>,
+        veropt: bool,
+        unique: bool,
+    ) -> bool {
+        let mut map = self.lock();
+        // Buscar sin copiar la clave si ya existe (copia solo al crear).
+        let probe = probe_key(name);
+        let entry_exists = map.contains_key(&probe);
+        if !entry_exists {
+            map.insert(Self::owned(name), Vec::new());
+        }
+        let syms = map.get_mut(&probe).unwrap();
+        for s in syms.iter_mut() {
+            if same_version(s, ver, vername, veropt) {
+                if !unique {
+                    s.offs = addr;
+                    s.sz = sz;
+                }
+                return false;
+            }
+        }
+        syms.push(VerSymbol {
+            version: ver,
+            veropt: veropt as i32,
+            vername: vername.map(|v| {
+                Box::new(std::ffi::CString::new(v).unwrap_or_default())
+            }),
+            offs: addr,
+            sz,
+        });
+        true
+    }
+
+    /// `ForceUpdateSymbol`: actualiza addr/sz de todas las versiones.
+    pub fn force_update(&self, name: &[u8], addr: u64, sz: u32) {
+        let mut map = self.lock();
+        let probe = probe_key(name);
+        if !map.contains_key(&probe) {
+            map.insert(Self::owned(name), Vec::new());
+        }
+        if let Some(syms) = map.get_mut(&probe) {
+            for s in syms.iter_mut() {
+                s.offs = addr;
+                s.sz = sz;
+            }
+        }
+    }
+
+    pub fn find(
+        &self,
+        name: &[u8],
+        ver: i32,
+        vername: Option<&[u8]>,
+        size: u64,
+        local: bool,
+        veropt: bool,
+    ) -> Option<(u64, u32)> {
+        let map = self.lock();
+        let syms = map.get(&probe_key(name))?;
+        let s = &syms[match_version_index(syms, ver, vername, size, local, veropt)?];
+        Some((s.offs, s.sz))
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+}
+
+impl Default for Box64VerSymbolsMap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FFI versymbols (espejo de la API de symbols.h)
+// ---------------------------------------------------------------------------
+
+fn cstr_bytes<'a>(ptr: *const core::ffi::c_char) -> Option<&'a [u8]> {
+    if ptr.is_null() {
+        None
+    } else {
+        // SAFETY: C string válida por contrato del llamante C.
+        Some(unsafe { core::ffi::CStr::from_ptr(ptr) }.to_bytes())
+    }
+}
+
+/// Crea un `kh_mapsymbols_t` vacío (backend Rust).
+///
+/// # Safety (C side)
+/// No recibe punteros; siempre devuelve un handle válido.
+#[no_mangle]
+pub extern "C" fn box64_rust_versymbols_new() -> *mut Box64VerSymbolsMap {
+    Box::into_raw(Box::new(Box64VerSymbolsMap::new()))
+}
+
+/// Libera el mapa (nulo = no-op).
+///
+/// # Safety (C side)
+/// `map` debe ser de `box64_rust_versymbols_new` sin liberar aún.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_versymbols_free(map: *mut Box64VerSymbolsMap) {
+    if !map.is_null() {
+        // SAFETY: único `Box` vivo por handle, según contrato.
+        unsafe { drop(Box::from_raw(map)) };
+    }
+}
+
+/// `AddSymbol`/`AddUniqueSymbol`: devuelve 1 si añadió registro nuevo.
+///
+/// # Safety (C side)
+/// `map`/`name` válidos; `vername` C string válida o nula. Las claves se
+/// copian: el llamante puede liberar sus buffers tras la llamada.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_versymbols_add(
+    map: *mut Box64VerSymbolsMap,
+    name: *const core::ffi::c_char,
+    addr: u64,
+    sz: u32,
+    ver: i32,
+    vername: *const core::ffi::c_char,
+    veropt: c_int,
+    unique: c_int,
+) -> c_int {
+    if map.is_null() || name.is_null() {
+        return 0;
+    }
+    // SAFETY: contratos de strings C según la documentación.
+    let added = unsafe { &*map }.add(
+        cstr_bytes(name).unwrap_or(&[]),
+        addr,
+        sz,
+        ver,
+        cstr_bytes(vername),
+        veropt != 0,
+        unique != 0,
+    );
+    added as c_int
+}
+
+/// `ForceUpdateSymbol`.
+///
+/// # Safety (C side)
+/// `map`/`name` válidos.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_versymbols_force_update(
+    map: *mut Box64VerSymbolsMap,
+    name: *const core::ffi::c_char,
+    addr: u64,
+    sz: u32,
+) {
+    if map.is_null() || name.is_null() {
+        return;
+    }
+    // SAFETY: contratos según documentación.
+    unsafe { &*map }.force_update(cstr_bytes(name).unwrap_or(&[]), addr, sz);
+}
+
+/// `FindSymbol` / parte común de `Get*SymbolStartEnd`: 1 si hay match
+/// (`*out_start`/`*out_end` rellenados), 0 si no.
+///
+/// # Safety (C side)
+/// `map`/`name` válidos o nulos; `vername` válido o nulo; salidas válidas o nulas.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_versymbols_find(
+    map: *mut Box64VerSymbolsMap,
+    name: *const core::ffi::c_char,
+    ver: i32,
+    vername: *const core::ffi::c_char,
+    local: c_int,
+    veropt: c_int,
+    size: u64,
+    out_start: *mut u64,
+    out_end: *mut u64,
+) -> c_int {
+    if map.is_null() || name.is_null() {
+        return 0;
+    }
+    // SAFETY: contratos según documentación.
+    let found = unsafe { &*map }.find(
+        cstr_bytes(name).unwrap_or(&[]),
+        ver,
+        cstr_bytes(vername),
+        size,
+        local != 0,
+        veropt != 0,
+    );
+    match found {
+        Some((offs, sz)) => {
+            // SAFETY: salidas válidas o nulas por contrato.
+            unsafe {
+                if !out_start.is_null() {
+                    *out_start = offs;
+                }
+                if !out_end.is_null() {
+                    *out_end = offs.wrapping_add(sz as u64);
+                }
+            }
+            1
+        }
+        None => 0,
+    }
+}
+
+/// `GetSymbolName`: busca por dirección. Devuelve puntero al nombre
+/// (C string poseída por el mapa) o nulo. La condición de rango reproduce
+/// la de C tal cual (`offs >= addr && offs+sz < addr`), aunque sea
+/// insatisfactible en la práctica: la paridad manda en esta fase.
+#[no_mangle]
+pub unsafe extern "C" fn box64_rust_versymbols_name_at(
+    map: *mut Box64VerSymbolsMap,
+    addr: u64,
+    out_start: *mut u64,
+    out_sz: *mut u32,
+    out_vername: *mut *const core::ffi::c_char,
+) -> *const core::ffi::c_char {
+    if map.is_null() {
+        return std::ptr::null();
+    }
+    // SAFETY: handle válido según contrato.
+    let map_ref = unsafe { &*map };
+    let guard = map_ref.lock();
+    for (name, syms) in guard.iter() {
+        for s in syms.iter() {
+            if s.offs >= addr && s.offs.wrapping_add(s.sz as u64) < addr {
+                // SAFETY: salidas válidas o nulas por contrato.
+                unsafe {
+                    if !out_start.is_null() {
+                        *out_start = s.offs;
+                    }
+                    if !out_sz.is_null() {
+                        *out_sz = s.sz;
+                    }
+                    if !out_vername.is_null() {
+                        *out_vername = s
+                            .vername
+                            .as_ref()
+                            .map(|v| v.as_ptr())
+                            .unwrap_or(std::ptr::null());
+                    }
+                }
+                return name.0.as_ptr();
+            }
+        }
+    }
+    std::ptr::null()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,6 +841,96 @@ mod tests {
         // symbol1_t (network C: ptr, int, uintptr) = 24 bytes, align 8.
         assert_eq!(std::mem::size_of::<Box64Symbol1Value>(), 24);
         assert_eq!(std::mem::align_of::<Box64Symbol1Value>(), 8);
+    }
+
+    fn vs(ver: i32, veropt: i32, vername: Option<&str>, offs: u64) -> VerSymbol {
+        VerSymbol {
+            version: ver,
+            veropt,
+            vername: vername.map(|v| Box::new(std::ffi::CString::new(v).unwrap())),
+            offs,
+            sz: 16,
+        }
+    }
+
+    fn fixture() -> Vec<VerSymbol> {
+        vec![
+            vs(2, 0, Some("GLIBC_2.2.5"), 100),
+            vs(-1, 0, None, 200),
+            vs(0, 0, None, 300),
+            vs(1, 0, None, 400),
+            vs(2, 1, Some("GLIBC_2.14"), 500),
+        ]
+    }
+
+    #[test]
+    fn matchversion_cascada_exacta() {
+        let syms = fixture();
+        let find = |ver: i32, vn: Option<&[u8]>, size: u64, local: bool, veropt: bool| {
+            match_version_index(&syms, ver, vn, size, local, veropt)
+                .map(|i| syms[i].offs as i32)
+        };
+        // ver=0: sin local -> no-version gana a global
+        assert_eq!(find(0, None, 0, false, false), Some(200));
+        assert_eq!(find(0, None, 0, true, false), Some(300));
+        // ver=-1: misma cascada que ver=0
+        assert_eq!(find(-1, None, 0, false, false), Some(200));
+        // ver=-2: local si se pide, si no global (1 o versionada+veropt)
+        assert_eq!(find(-2, None, 0, false, false), Some(400));
+        assert_eq!(find(-2, None, 0, true, false), Some(300));
+        // ver=1: global gana a no-version
+        assert_eq!(find(1, None, 0, false, false), Some(400));
+        assert_eq!(find(1, None, 0, true, false), Some(300));
+        // ver>1 por nombre exacto
+        assert_eq!(find(2, Some(b"GLIBC_2.2.5"), 0, false, false), Some(100));
+        assert_eq!(find(2, Some(b"GLIBC_2.14"), 0, false, false), Some(500));
+        // veropt prefiere global aunque el nombre no exista
+        assert_eq!(find(2, Some(b"NOPE"), 0, false, true), Some(400));
+        // sin veropt y nombre ausente: local de fallback
+        assert_eq!(find(2, Some(b"NOPE"), 0, true, false), Some(300));
+        assert_eq!(find(2, Some(b"NOPE"), 0, false, false), None);
+        assert_eq!(find(2, None, 0, false, false), None);
+        // filtro por tamaño: ningún sz=999
+        assert_eq!(find(0, None, 999, true, false), None);
+        assert_eq!(find(0, None, 16, true, false), Some(300));
+    }
+
+    #[test]
+    fn versymbols_add_unique_y_force_update() {
+        let m = Box64VerSymbolsMap::new();
+        // AddSymbol actualiza si la versión ya existe
+        assert!(m.add(b"foo", 100, 16, 1, None, false, false));
+        assert!(!m.add(b"foo", 200, 32, 1, None, false, false));
+        assert_eq!(m.find(b"foo", 1, None, 0, false, false), Some((200, 32)));
+        // AddUniqueSymbol no actualiza
+        assert!(!m.add(b"foo", 300, 16, 1, None, false, true));
+        assert_eq!(m.find(b"foo", 1, None, 0, false, false), Some((200, 32)));
+        // Nueva versión del mismo nombre: convive
+        assert!(m.add(b"foo", 400, 16, 2, Some(b"V2"), false, false));
+        assert_eq!(m.find(b"foo", 2, Some(b"V2"), 0, false, false), Some((400, 16)));
+        // ForceUpdate toca todas las versiones
+        m.force_update(b"foo", 900, 8);
+        assert_eq!(m.find(b"foo", 1, None, 0, false, false), Some((900, 8)));
+        assert_eq!(m.find(b"foo", 2, Some(b"V2"), 0, false, false), Some((900, 8)));
+        assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn versymbols_clave_propia_anti_dangling() {
+        // La clave y la versión se copian: mutar/liberar el origen no afecta.
+        let m = Box64VerSymbolsMap::new();
+        {
+            let mut buf = String::from("dynsym_orig");
+            let mut ver = String::from("GLIBC_2.2.5");
+            assert!(m.add(buf.as_bytes(), 0x777, 16, 2, Some(ver.as_bytes()), false, false));
+            buf.clear();
+            buf.push_str("basura_basura_basura");
+            ver.clear();
+        }
+        assert_eq!(
+            m.find(b"dynsym_orig", 2, Some(b"GLIBC_2.2.5"), 0, false, false),
+            Some((0x777, 16))
+        );
     }
 
     #[test]

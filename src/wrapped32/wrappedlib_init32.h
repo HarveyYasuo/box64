@@ -235,10 +235,8 @@ int FUNC(_init32)(library_t* lib, box64context_t* box64)
     cnt = sizeof(MAPNAME(mapname))/sizeof(map_onesymbol_t);                         \
     for (int i = 0; i < cnt; ++i) {                                                 \
         if (MAPNAME(mapname)[i].weak) {                                             \
-            k = kh_put(symbolmap, lib->w.w##mapname, MAPNAME(mapname)[i].name, &ret); \
-            kh_value(lib->w.w##mapname, k).w = MAPNAME(mapname)[i].w;               \
-            kh_value(lib->w.w##mapname, k).resolved = 0;                            \
-            kh_value(lib->w.w##mapname, k).addr = (uintptr_t)MAPNAME(mapname)[i].addr; \
+            Box64Symbol1Value v = { (uintptr_t)MAPNAME(mapname)[i].w, 0, 0, (uintptr_t)MAPNAME(mapname)[i].addr }; \
+            box64_rust_symbolmap_insert(lib->w.w##mapname, (const uint8_t*)MAPNAME(mapname)[i].name, strlen(MAPNAME(mapname)[i].name), NULL, 0, &v); \
         } else {                                                                    \
             Box64Symbol1Value v = { (uintptr_t)MAPNAME(mapname)[i].w, 0, 0, (uintptr_t)MAPNAME(mapname)[i].addr }; \
             box64_rust_symbolmap_insert(lib->w.mapname, (const uint8_t*)MAPNAME(mapname)[i].name, strlen(MAPNAME(mapname)[i].name), NULL, 0, &v); \
@@ -269,9 +267,8 @@ int FUNC(_init32)(library_t* lib, box64context_t* box64)
     cnt = sizeof(MAPNAME(mapname))/sizeof(map_onesymbol_t);                         \
     for (int i = 0; i < cnt; ++i) {                                                 \
         if (MAPNAME(mapname)[i].weak) {                                             \
-            k = kh_put(symbolmap, lib->w.w##mapname, MAPNAME(mapname)[i].name, &ret); \
-            kh_value(lib->w.w##mapname, k).w = MAPNAME(mapname)[i].w;               \
-            kh_value(lib->w.w##mapname, k).resolved = 0;                            \
+            Box64Symbol1Value v = { (uintptr_t)MAPNAME(mapname)[i].w, 0, 0, 0 }; \
+            box64_rust_symbolmap_insert(lib->w.w##mapname, (const uint8_t*)MAPNAME(mapname)[i].name, strlen(MAPNAME(mapname)[i].name), NULL, 0, &v); \
         } else {                                                                    \
             Box64Symbol1Value v = { (uintptr_t)MAPNAME(mapname)[i].w, 0, 0, 0 };   \
             box64_rust_symbolmap_insert(lib->w.mapname, (const uint8_t*)MAPNAME(mapname)[i].name, strlen(MAPNAME(mapname)[i].name), NULL, 0, &v); \
@@ -281,10 +278,11 @@ int FUNC(_init32)(library_t* lib, box64context_t* box64)
     }
 #endif
 #endif
-    DOIT(symbolmap)
 #ifdef BOX64_WITH_RUST_CORE
+    DOIT_MY(symbolmap)
     DOIT_MY(mysymbolmap)
 #else
+    DOIT(symbolmap)
     DOIT(mysymbolmap)
 #endif
 #undef DOIT
@@ -293,6 +291,16 @@ int FUNC(_init32)(library_t* lib, box64context_t* box64)
 #endif
     cnt = sizeof(MAPNAME(stsymbolmap))/sizeof(map_onesymbol_t);
     for (int i=0; i<cnt; ++i) {
+#ifdef BOX64_WITH_RUST_CORE
+        {
+            Box64Symbol1Value v = { (uintptr_t)MAPNAME(stsymbolmap)[i].w, 0, 0, 0 };
+            #ifdef STATICBUILD
+            v.resolved = 1;
+            v.addr = (uintptr_t)MAPNAME(stsymbolmap)[i].addr;
+            #endif
+            box64_rust_symbolmap_insert(lib->w.stsymbolmap, (const uint8_t*)MAPNAME(stsymbolmap)[i].name, strlen(MAPNAME(stsymbolmap)[i].name), NULL, 0, &v);
+        }
+#else
         k = kh_put(symbolmap, lib->w.stsymbolmap, MAPNAME(stsymbolmap)[i].name, &ret);
         kh_value(lib->w.stsymbolmap, k).w = MAPNAME(stsymbolmap)[i].w;
         #ifdef STATICBUILD
@@ -301,6 +309,7 @@ int FUNC(_init32)(library_t* lib, box64context_t* box64)
         #else
         kh_value(lib->w.stsymbolmap, k).resolved = 0;
         #endif
+#endif
         if(strchr(MAPNAME(stsymbolmap)[i].name, '@'))
             AddDictionnary(box64->versym, MAPNAME(stsymbolmap)[i].name);
     }

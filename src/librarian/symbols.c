@@ -30,6 +30,7 @@ typedef struct versymbols_s {
     versymbol_t *syms;
 } versymbols_t;
 
+#ifndef BOX64_WITH_RUST_CORE
 KHASH_MAP_IMPL_STR(mapsymbols, versymbols_t);
 
 kh_mapsymbols_t* NewMapSymbols()
@@ -301,3 +302,105 @@ const char* GetSymbolName(kh_mapsymbols_t* mapsymbols, void* p, uintptr_t* start
     );
     return NULL;
 }
+
+#else // BOX64_WITH_RUST_CORE
+// Fase 5.2 (Rust): la implementación vive en box64_rust (symbols.rs:
+// Box64VerSymbolsMap con claves propias Box<CString> anti-dangling).
+kh_mapsymbols_t* NewMapSymbols(void)
+{
+    return box64_rust_versymbols_new();
+}
+
+void FreeMapSymbols(kh_mapsymbols_t** map)
+{
+    if(!map || !(*map))
+        return;
+    box64_rust_versymbols_free(*map);
+    *map = NULL;
+}
+
+void AddSymbol(kh_mapsymbols_t *mapsymbols, const char* name, uintptr_t addr, uint32_t sz, int ver, const char* vername, int veropt)
+{
+    box64_rust_versymbols_add(mapsymbols, name, addr, sz, ver, vername, veropt, 0);
+}
+
+void ForceUpdateSymbol(kh_mapsymbols_t *mapsymbols, const char* name, uintptr_t addr, uint32_t sz)
+{
+    box64_rust_versymbols_force_update(mapsymbols, name, addr, sz);
+}
+
+uintptr_t FindSymbol(kh_mapsymbols_t *mapsymbols, const char* name, int ver, const char* vername, int local, int veropt)
+{
+    uint64_t start = 0;
+    if(box64_rust_versymbols_find(mapsymbols, name, ver, vername, local, veropt, 0, &start, NULL))
+        return (uintptr_t)start;
+    return 0;
+}
+
+void AddUniqueSymbol(kh_mapsymbols_t *mapsymbols, const char* name, uintptr_t addr, uint32_t sz, int ver, const char* vername, int veropt)
+{
+    if(box64_rust_versymbols_add(mapsymbols, name, addr, sz, ver, vername, veropt, 1))
+        printf_dump(LOG_DEBUG, " Adding unique %s (ver:%d/%s%s) with offert=%p sz=%d\n", name, ver, vername?vername:"(none)", veropt?" veropt":"", (void*)addr, sz);
+}
+
+#ifndef STATICBUILD
+void** my_GetGTKDisplay();
+void** my_GetGthreadsGotInitialized();
+#endif
+int GetSymbolStartEnd(kh_mapsymbols_t* mapsymbols, const char* name, uintptr_t* start, uintptr_t* end, int ver, const char* vername, int local, int veropt)
+{
+    uint64_t s = 0, e = 0;
+    if(mapsymbols && box64_rust_versymbols_find(mapsymbols, name, ver, vername, local, veropt, 0, &s, &e)) {
+        if(start) *start = (uintptr_t)s;
+        if(end) *end = (uintptr_t)e;
+        return 1;
+    }
+    if(!mapsymbols)
+        return 0;
+    #ifndef STATICBUILD
+    // some special case symbol, defined inside box64 itself (idem C)
+    if(!box64_is32bits && !strcmp(name, "gdk_display") && !BOX64ENV(nogtk)) {
+        *start = (uintptr_t)my_GetGTKDisplay();
+        *end = *start+sizeof(void*);
+        printf_log(LOG_INFO, "Using global gdk_display for gdk-x11 (%p:%p)\n", start, *(void**)start);
+        return 2;
+    }
+    if(!box64_is32bits && !strcmp(name, "g_threads_got_initialized") && !BOX64ENV(nogtk)) {
+        *start = (uintptr_t)my_GetGthreadsGotInitialized();
+        *end = *start+sizeof(int);
+        printf_log(LOG_INFO, "Using global g_threads_got_initialized for gthread2 (%p:%p)\n", start, *(void**)start);
+        return 2;
+    }
+    #endif
+    return 0;
+}
+
+int GetSizedSymbolStartEnd(kh_mapsymbols_t* mapsymbols, const char* name, uintptr_t* start, uintptr_t* end, size_t size, int ver, const char* vername, int local, int veropt)
+{
+    uint64_t s = 0, e = 0;
+    if(!mapsymbols)
+        return 0;
+    if(box64_rust_versymbols_find(mapsymbols, name, ver, vername, local, veropt, (uint64_t)size, &s, &e)) {
+        *start = (uintptr_t)s;
+        *end = (uintptr_t)e;
+        return 1;
+    }
+    return 0;
+}
+
+const char* GetSymbolName(kh_mapsymbols_t* mapsymbols, void* p, uintptr_t* start, uint32_t* sz, const char** vername)
+{
+    uint64_t st = 0;
+    uint32_t szl = 0;
+    const char* vn = NULL;
+    const char* n = box64_rust_versymbols_name_at(mapsymbols, (uint64_t)(uintptr_t)p, &st, &szl, &vn);
+    if(n) {
+        *start = (uintptr_t)st;
+        *sz = szl;
+        if(vername)
+            *vername = vn;
+        return n;
+    }
+    return NULL;
+}
+#endif // BOX64_WITH_RUST_CORE
