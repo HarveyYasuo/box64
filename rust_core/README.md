@@ -11,7 +11,7 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
 
 - [x] **Fase 0** — Entorno y baseline: toolchain (`rustup` + targets
   `x86_64`/`aarch64`, `cmake`, `ninja`, `cbindgen`) y script de medición
-  de memoria (`../../scripts/measure_baseline.sh`).
+  de memoria (`measure_baseline.sh` en esta carpeta).
 - [x] **Fase 1** — Integración híbrida: crate `box64_rust` (`staticlib`,
   LTO, `panic = "abort"`), enlazado desde CMake tras el flag
   `BOX64_RUST_CORE` (OFF por defecto), cabecera C generada con `cbindgen`
