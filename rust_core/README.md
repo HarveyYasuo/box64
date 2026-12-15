@@ -118,6 +118,15 @@ autor humano, declararlo y poder explicar cada línea ante un maintainer.
   buffer (nunca escribe fuera) y tabla compacta de instrucciones
   (`Box64InstTrack` 24 B + `InstTable` para mapeo x64→nativo). Sin cablear
   aún en las pasadas del DynaRec (solo compila en ARM64; siguiente fase).
+- [x] **Fase 7.2** — Rastreador de bridges en Rust (`bridge.rs`, ABI 14):
+  `kh_bridgemap` (clave empaquetada w32/fnc48/fnc2-48) sustituido por
+  `Box64BridgeMap`; bricks, emisión del stub x86 y lecturas inversas
+  (firma `CC/S/C` en el propio stub) siguen en C. Análisis previo:
+  `onebridge_t`=32 B empaquetado (128 puentes/página de 4K, 512 en 16K,
+  sin desperdicio intra-brick; el desperdicio real es un brick mínimo por
+  librería). La jumptable multinivel del DynaRec (shifts 16/12/12/10,
+  tablas bajo demanda en `custommem.c`) queda analizada pero sin migrar
+  en esta fase (requiere host ARM64 para verificar).
 - [ ] **Fase 4** — DynaRec / memoria ejecutable (arena, emisores ARM64).
 - [ ] **Fase 5** — Señales, hilos, wrapped libs (macro de thunks).
 
@@ -252,6 +261,10 @@ vs Rust 130 088 KiB en esta pasada (los rangos históricos se solapan).
 incluido), con la suite `aes` byte a byte idéntica a plain. Estrés: CPU
 user plain 0,09 s vs Rust 0,18 s en la última muestra; RSS máx plain
 113 676 KiB vs Rust 125 620 KiB (solapados con el histórico).
+`ctest` 60/60 en ambas builds y ambos modos (`DYNAREC=0` incluido);
+CPU user estrés plain 0,08 s vs Rust 0,18 s en la última muestra; RSS
+plain 114 652 / 97 460 KiB vs Rust 129 964 / 130 136 KiB en esta tanda
+(los rangos históricos de ambas builds se solapan entre 97–130 MB).
 
 ## Compilar
 

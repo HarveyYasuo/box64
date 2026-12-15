@@ -81,7 +81,7 @@ pub unsafe extern "C" fn box64_rust_gnu_elf_hash(ptr: *const u8, len: usize) -> 
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Default)]
-struct FnvHasher(u64);
+pub(crate) struct FnvHasher(pub(crate) u64);
 
 impl Hasher for FnvHasher {
     fn write(&mut self, bytes: &[u8]) {
@@ -98,7 +98,7 @@ impl Hasher for FnvHasher {
 }
 
 #[derive(Clone, Default)]
-struct FnvBuildHasher;
+pub(crate) struct FnvBuildHasher;
 
 impl BuildHasher for FnvBuildHasher {
     type Hasher = FnvHasher;

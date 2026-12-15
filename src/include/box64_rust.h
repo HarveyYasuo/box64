@@ -13,7 +13,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 13
+#define BOX64_RUST_ABI_VERSION 14
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -339,6 +339,11 @@
  * C-mutex → Rust-mutex, sin deadlock posible.
  */
 typedef struct Box64AllMemMap Box64AllMemMap;
+
+/**
+ * Mapa de bridges: clave -> dirección del stub.
+ */
+typedef struct Box64BridgeMap Box64BridgeMap;
 
 /**
  * Handle para `db_sizes`: conteo de dynablocks por tamaño x86.
@@ -1339,3 +1344,66 @@ int box64_rust_arm64_encode_movwide(int sf,
                                     uint16_t imm16,
                                     uint8_t rd,
                                     uint32_t *out);
+
+/**
+ * Crea un rastreador de bridges vacío.
+ *
+ * # Safety (C side)
+ * No recibe punteros; siempre devuelve un handle válido.
+ */
+struct Box64BridgeMap *box64_rust_bridgemap_new(void);
+
+/**
+ * Libera el rastreador (nulo = no-op).
+ *
+ * # Safety (C side)
+ * `map` debe ser de `box64_rust_bridgemap_new` sin liberar aún.
+ */
+void box64_rust_bridgemap_free(struct Box64BridgeMap *map);
+
+/**
+ * `kh_put(bridgemap, …)` = addr. Devuelve 0 ok, -1 mapa nulo.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+int box64_rust_bridgemap_put(struct Box64BridgeMap *map,
+                             uintptr_t w,
+                             uint64_t fnc,
+                             uint64_t fnc2,
+                             uint64_t addr);
+
+/**
+ * `kh_get(bridgemap, …)`: dirección del stub o 0 si no existe.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uint64_t box64_rust_bridgemap_get(struct Box64BridgeMap *map,
+                                  uintptr_t w,
+                                  uint64_t fnc,
+                                  uint64_t fnc2);
+
+/**
+ * Nº de entradas (0 si nulo).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uintptr_t box64_rust_bridgemap_len(struct Box64BridgeMap *map);
+
+/**
+ * Elimina una entrada y devuelve su valor previo (0 si no existía).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uint64_t box64_rust_bridgemap_remove(struct Box64BridgeMap *map,
+                                     uintptr_t w,
+                                     uint64_t fnc,
+                                     uint64_t fnc2);
+
+/**
+ * `NBRICK` para un `page_size`/`entry_size` dados (0 si entry_size==0).
+ */
+uintptr_t box64_rust_bridge_brick_entries(uintptr_t page_size, uintptr_t entry_size);

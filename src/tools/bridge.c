@@ -12,6 +12,9 @@
 #include "wrappedlibs.h"
 #include "custommem.h"
 #include "bridge.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 #include "bridge_private.h"
 #include "khash.h"
 #include "debug.h"
@@ -40,7 +43,12 @@ typedef struct brick_s {
 typedef struct bridge_s {
     brick_t         *head;
     brick_t         *last;      // to speed up
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 7.2 (Rust): índice (wrapper,fnc,fnc2) -> addr en Box64BridgeMap.
+    Box64BridgeMap  *bridgemap;
+#else
     kh_bridgemap_t  *bridgemap;
+#endif
 } bridge_t;
 
 brick_t* NewBrick(void* old, int is32bits)
@@ -78,7 +86,11 @@ bridge_t *NewBridge()
         load_addr = (void*)0x700000000000LL;
     b->head = NewBrick(load_addr, box64_is32bits);
     b->last = b->head;
+#ifdef BOX64_WITH_RUST_CORE
+    b->bridgemap = box64_rust_bridgemap_new();
+#else
     b->bridgemap = kh_init(bridgemap);
+#endif
 
     return b;
 }
@@ -95,16 +107,22 @@ void FreeBridge(bridge_t** bridge)
         box_free(b);
         b = n;
     }
+#ifdef BOX64_WITH_RUST_CORE
+    box64_rust_bridgemap_free((*bridge)->bridgemap);
+#else
     kh_destroy(bridgemap, (*bridge)->bridgemap);
+#endif
     box_free(*bridge);
     *bridge = NULL;
 }
 
+#ifndef BOX64_WITH_RUST_CORE
 static khint128_t getKey(wrapper_t w, void* fnc, void* fnc2)
 {
     // addresses are 48bits max, and the wrapper, being part of box64, is expected to be 32bits, so the key is constitute as fnc2(48)fnc(48)wrap(32)
     return ((((uintptr_t)fnc)&0xffffffffffffULL)<<32) | (khint128_t)((uintptr_t)fnc2&0xffffffffffffULL)<<(64+16) | ((uintptr_t)w&0xffffffffULL);
 }
+#endif // !BOX64_WITH_RUST_CORE (getKey)
 
 //static const char* default_bridge = "bridge???";
 uintptr_t AddBridge2(bridge_t* bridge, wrapper_t w, void* fnc, void* fnc2, int N, const char* name)
@@ -123,9 +141,14 @@ uintptr_t AddBridge2(bridge_t* bridge, wrapper_t w, void* fnc, void* fnc2, int N
     sz = b->sz;
     b->sz++;
     // add bridge to map, for fast recovery
+#ifdef BOX64_WITH_RUST_CORE
+    (void)ret;
+    box64_rust_bridgemap_put(bridge->bridgemap, (uintptr_t)w, (uintptr_t)fnc, (uintptr_t)fnc2, (uintptr_t)&b->b[sz].CC);
+#else
     khint128_t key = getKey(w, fnc, fnc2);
     khint_t k = kh_put(bridgemap, bridge->bridgemap, key, &ret);
     kh_value(bridge->bridgemap, k) = (uintptr_t)&b->b[sz].CC;
+#endif
     mutex_unlock(&my_context->mutex_bridge);
 
     b->b[sz].CC = 0xCC;
@@ -148,20 +171,28 @@ uintptr_t AddBridge(bridge_t* bridge, wrapper_t w, void* fnc, int N, const char*
 uintptr_t CheckBridged(bridge_t* bridge, wrapper_t w, void* fnc)
 {
     // check if function alread have a bridge (the function wrapper will not be tested)
+#ifdef BOX64_WITH_RUST_CORE
+    return box64_rust_bridgemap_get(bridge->bridgemap, (uintptr_t)w, (uintptr_t)fnc, 0);
+#else
     khint_t k = kh_get(bridgemap, bridge->bridgemap, getKey(w, fnc, NULL));
     if(k==kh_end(bridge->bridgemap))
         return 0;
     return kh_value(bridge->bridgemap, k);
+#endif
 }
 
 uintptr_t CheckBridged2(bridge_t* bridge, wrapper_t w, void* fnc, void* fnc2)
 {
     // check if function alread have a bridge (the function wrapper will not be tested)
+#ifdef BOX64_WITH_RUST_CORE
+    return box64_rust_bridgemap_get(bridge->bridgemap, (uintptr_t)w, (uintptr_t)fnc, (uintptr_t)fnc2);
+#else
     khint128_t key = getKey(w, fnc, fnc2);
     khint_t k = kh_get(bridgemap, bridge->bridgemap, key);
     if(k==kh_end(bridge->bridgemap))
         return 0;
     return kh_value(bridge->bridgemap, k);
+#endif
 }
 
 uintptr_t AddCheckBridge(bridge_t* bridge, wrapper_t w, void* fnc, int N, const char* name)
