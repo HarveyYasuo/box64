@@ -11,7 +11,7 @@
  * Version of the C <-> Rust ABI implemented by this crate.
  * Bump it whenever the function signatures below change incompatibly.
  */
-#define BOX64_RUST_ABI_VERSION 7
+#define BOX64_RUST_ABI_VERSION 8
 
 /**
  * Códigos de error del parser (0 = ok, negativos = causa).
@@ -81,6 +81,11 @@ typedef struct Box64DbSizesMap Box64DbSizesMap;
  * `calloc` de C, no ocupan RSS anónimo permanente.
  */
 typedef struct Box64ElfFile Box64ElfFile;
+
+/**
+ * Mapa de símbolos: nombre(+versión) → `Box64Symbol1Value`.
+ */
+typedef struct Box64SymbolMap Box64SymbolMap;
 
 /**
  * Handle genérico de payload `u64` (punteros como enteros):
@@ -327,6 +332,16 @@ typedef struct Box64LoadFootprint {
     uint64_t tlsfilesize;
     uint64_t tlsalign;
 } Box64LoadFootprint;
+
+/**
+ * Espejo de `symbol1_t` (librarian/library_private.h): layout idéntico.
+ */
+typedef struct Box64Symbol1Value {
+    uintptr_t w;
+    int32_t resolved;
+    uint32_t _pad;
+    uint64_t addr;
+} Box64Symbol1Value;
 
 /**
  * Returns the ABI version of the Rust core (see `BOX64_RUST_ABI_VERSION`).
@@ -776,3 +791,70 @@ int box64_rust_elf_validate_relocs(struct Box64ElfFile *handle,
                                    uint64_t sym_count,
                                    int is_rela,
                                    uint64_t *out_bad_index);
+
+/**
+ * `box64_rust_sysv_elf_hash(ptr, len)` — ver `elfhash.c`.
+ *
+ * # Safety (C side)
+ * `ptr` debe apuntar a `len` bytes legibles (o ser nulo con `len == 0`).
+ */
+uint32_t box64_rust_sysv_elf_hash(const uint8_t *ptr, uintptr_t len);
+
+/**
+ * `box64_rust_gnu_elf_hash(ptr, len)` — ver `elfhash.c`.
+ *
+ * # Safety (C side)
+ * `ptr` debe apuntar a `len` bytes legibles (o ser nulo con `len == 0`).
+ */
+uint32_t box64_rust_gnu_elf_hash(const uint8_t *ptr, uintptr_t len);
+
+/**
+ * Crea un diccionario de símbolos vacío.
+ *
+ * # Safety (C side)
+ * No recibe punteros; siempre devuelve un handle válido.
+ */
+struct Box64SymbolMap *box64_rust_symbolmap_new(void);
+
+/**
+ * Libera el diccionario (nulo = no-op).
+ *
+ * # Safety (C side)
+ * `map` debe ser de `box64_rust_symbolmap_new` sin liberar aún.
+ */
+void box64_rust_symbolmap_free(struct Box64SymbolMap *map);
+
+/**
+ * Inserta o reemplaza `(nombre[, versión]) -> *value`. 0 ok, -1 mapa nulo.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo; `name`/`ver` con `len` bytes válidos mientras la
+ * entrada viva en el mapa; `value` válido.
+ */
+int box64_rust_symbolmap_insert(struct Box64SymbolMap *map,
+                                const uint8_t *name,
+                                uintptr_t name_len,
+                                const uint8_t *ver,
+                                uintptr_t ver_len,
+                                const struct Box64Symbol1Value *value);
+
+/**
+ * Busca `(nombre[, versión])`: 1 si existe (`*out` rellenado), 0 si no.
+ *
+ * # Safety (C side)
+ * `map` válido o nulo; `name`/`ver` válidos; `out` válido o nulo.
+ */
+int box64_rust_symbolmap_get(struct Box64SymbolMap *map,
+                             const uint8_t *name,
+                             uintptr_t name_len,
+                             const uint8_t *ver,
+                             uintptr_t ver_len,
+                             struct Box64Symbol1Value *out);
+
+/**
+ * Nº de entradas del diccionario (0 si nulo).
+ *
+ * # Safety (C side)
+ * `map` válido o nulo.
+ */
+uintptr_t box64_rust_symbolmap_len(struct Box64SymbolMap *map);

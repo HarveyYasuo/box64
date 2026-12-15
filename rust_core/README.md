@@ -172,6 +172,15 @@ verificación de `FreeElfHeader` es por revisión del código (guarda
 `rust_elf_file` antes de cualquier `actual_free` de tablas + `close` al
 final) más la suite `ctest`, que ejercita carga/descarga de librerías.
 
+**Fase 5 (símbolos):** `ctest` 60/60 en ambas builds (el poblado de
+`mysymbolmap` de todas las librerías envueltas y su resolución vía
+`getSymbolInSymbolMaps` quedan ejercitados por la suite). Estrés
+interleaved: CPU user plain 0,08/0,16 s vs Rust 0,16/0,18 s (paridad);
+RSS máx plain 115 756 / 117 444 KiB vs Rust 101 480 / 125 112 KiB
+(solapados). Vectores de hash verificados contra la especificación ELF:
+`main` sysv=473086/gnu=2090499946, `printf` sysv=125371814/gnu=359345080,
+`_ZdlPv` sysv=105951606/gnu=3960365556, `GLIBC_2.2.5` sysv=157882997/gnu=1114838458.
+
 ## Compilar
 
 ### Desarrollo en x86_64 (este host)

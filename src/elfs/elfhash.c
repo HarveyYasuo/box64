@@ -17,6 +17,9 @@
 #include "debug.h"
 #include "elfload_dump.h"
 #include "elfloader_private.h"
+#ifdef BOX64_WITH_RUST_CORE
+#include "box64_rust.h"
+#endif
 
 const char* GetSymbolVersion32(elfheader_t* h, int version)
 #ifndef BOX32
@@ -256,6 +259,10 @@ static int SymbolMatch(elfheader_t* h, uint32_t i, int ver, const char* vername,
 
 uint32_t old_elf_hash(const char* name)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 5 (Rust): hash SysV bit a bit idéntico, sin asignaciones.
+    return box64_rust_sysv_elf_hash((const uint8_t*)name, strlen(name));
+#else
     uint32_t h = 0, g;
     for(unsigned char c = *name; c; c = *++name) {
         h = (h << 4) + c;
@@ -265,6 +272,7 @@ uint32_t old_elf_hash(const char* name)
         h &= ~g;
     }
     return h;
+#endif
 }
 
 static Elf64_Sym* old_elf_lookup(elfheader_t* h, const char* symname, int ver, const char* vername, int local, int veropt)
@@ -310,10 +318,15 @@ static void old_elf_hash_dump(elfheader_t* h)
 
 uint32_t new_elf_hash(const char *name)
 {
+#ifdef BOX64_WITH_RUST_CORE
+    // Fase 5 (Rust): hash GNU (djb2) bit a bit idéntico.
+    return box64_rust_gnu_elf_hash((const uint8_t*)name, strlen(name));
+#else
     uint32_t h = 5381;
     for (unsigned char c = *name; c; c = *++name)
             h = h * 33 + c;
     return h;
+#endif
 }
 
 static Elf64_Sym* new_elf_lookup(elfheader_t* h, const char* symname, int ver, const char* vername, int local, int veropt)

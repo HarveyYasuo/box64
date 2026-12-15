@@ -228,6 +228,25 @@ int FUNC(_init32)(library_t* lib, box64context_t* box64)
         if (strchr(MAPNAME(mapname)[i].name, '@'))                                  \
             AddDictionnary(box64->versym, MAPNAME(mapname)[i].name);                \
     }
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 5 (Rust): variante de DOIT para mysymbolmap (Box64SymbolMap).
+// La rama weak sigue en khash (wmysymbolmap no migrado aún).
+#define DOIT_MY(mapname) \
+    cnt = sizeof(MAPNAME(mapname))/sizeof(map_onesymbol_t);                         \
+    for (int i = 0; i < cnt; ++i) {                                                 \
+        if (MAPNAME(mapname)[i].weak) {                                             \
+            k = kh_put(symbolmap, lib->w.w##mapname, MAPNAME(mapname)[i].name, &ret); \
+            kh_value(lib->w.w##mapname, k).w = MAPNAME(mapname)[i].w;               \
+            kh_value(lib->w.w##mapname, k).resolved = 0;                            \
+            kh_value(lib->w.w##mapname, k).addr = (uintptr_t)MAPNAME(mapname)[i].addr; \
+        } else {                                                                    \
+            Box64Symbol1Value v = { (uintptr_t)MAPNAME(mapname)[i].w, 0, 0, (uintptr_t)MAPNAME(mapname)[i].addr }; \
+            box64_rust_symbolmap_insert(lib->w.mapname, (const uint8_t*)MAPNAME(mapname)[i].name, strlen(MAPNAME(mapname)[i].name), NULL, 0, &v); \
+        }                                                                           \
+        if (strchr(MAPNAME(mapname)[i].name, '@'))                                  \
+            AddDictionnary(box64->versym, MAPNAME(mapname)[i].name);                \
+    }
+#endif
 #else
 #define DOIT(mapname) \
     cnt = sizeof(MAPNAME(mapname))/sizeof(map_onesymbol_t);                         \
@@ -244,10 +263,34 @@ int FUNC(_init32)(library_t* lib, box64context_t* box64)
         if (strchr(MAPNAME(mapname)[i].name, '@'))                                  \
             AddDictionnary(box64->versym, MAPNAME(mapname)[i].name);                \
     }
+#ifdef BOX64_WITH_RUST_CORE
+// Fase 5 (Rust): ver DOIT_MY en la rama STATICBUILD.
+#define DOIT_MY(mapname) \
+    cnt = sizeof(MAPNAME(mapname))/sizeof(map_onesymbol_t);                         \
+    for (int i = 0; i < cnt; ++i) {                                                 \
+        if (MAPNAME(mapname)[i].weak) {                                             \
+            k = kh_put(symbolmap, lib->w.w##mapname, MAPNAME(mapname)[i].name, &ret); \
+            kh_value(lib->w.w##mapname, k).w = MAPNAME(mapname)[i].w;               \
+            kh_value(lib->w.w##mapname, k).resolved = 0;                            \
+        } else {                                                                    \
+            Box64Symbol1Value v = { (uintptr_t)MAPNAME(mapname)[i].w, 0, 0, 0 };   \
+            box64_rust_symbolmap_insert(lib->w.mapname, (const uint8_t*)MAPNAME(mapname)[i].name, strlen(MAPNAME(mapname)[i].name), NULL, 0, &v); \
+        }                                                                           \
+        if (strchr(MAPNAME(mapname)[i].name, '@'))                                  \
+            AddDictionnary(box64->versym, MAPNAME(mapname)[i].name);                \
+    }
+#endif
 #endif
     DOIT(symbolmap)
+#ifdef BOX64_WITH_RUST_CORE
+    DOIT_MY(mysymbolmap)
+#else
     DOIT(mysymbolmap)
+#endif
 #undef DOIT
+#ifdef BOX64_WITH_RUST_CORE
+#undef DOIT_MY
+#endif
     cnt = sizeof(MAPNAME(stsymbolmap))/sizeof(map_onesymbol_t);
     for (int i=0; i<cnt; ++i) {
         k = kh_put(symbolmap, lib->w.stsymbolmap, MAPNAME(stsymbolmap)[i].name, &ret);

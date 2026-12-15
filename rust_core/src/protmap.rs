@@ -357,7 +357,7 @@ pub unsafe extern "C" fn box64_rust_prot_len(map: *mut Box64ProtMap) -> usize {
 /// `mapallmem_get`). Un `std::sync::Mutex` se autodeadlockea ahí (visto
 /// en gdb); con Vec plano el estado es válido en todo momento de la
 /// `realloc`, así que la relectura reentrante es segura.
-struct ReentrantMutex<T> {
+pub(crate) struct ReentrantMutex<T> {
     locked: std::sync::atomic::AtomicBool,
     owner: std::sync::atomic::AtomicU64,
     depth: std::sync::atomic::AtomicUsize,
@@ -388,12 +388,12 @@ fn current_thread_id() -> u64 {
     })
 }
 
-struct ReentrantGuard<'a, T> {
+pub(crate) struct ReentrantGuard<'a, T> {
     mutex: &'a ReentrantMutex<T>,
 }
 
 impl<'a, T> ReentrantMutex<T> {
-    fn new(data: T) -> Self {
+    pub(crate) fn new(data: T) -> Self {
         use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
         ReentrantMutex {
             locked: AtomicBool::new(false),
@@ -403,7 +403,7 @@ impl<'a, T> ReentrantMutex<T> {
         }
     }
 
-    fn lock(&self) -> ReentrantGuard<'_, T> {
+    pub(crate) fn lock(&self) -> ReentrantGuard<'_, T> {
         use std::sync::atomic::Ordering;
         let me = current_thread_id();
         loop {

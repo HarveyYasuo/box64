@@ -59,7 +59,11 @@ typedef struct wlib_s {
     needed_libs_t*  needed;
     kh_symbolmap_t  *symbolmap;
     kh_symbolmap_t  *wsymbolmap;
+#ifdef BOX64_WITH_RUST_CORE
+    Box64SymbolMap  *mysymbolmap;
+#else
     kh_symbolmap_t  *mysymbolmap;
+#endif
     kh_symbolmap_t  *wmysymbolmap;
     kh_symbolmap_t  *stsymbolmap;
     kh_symbol2map_t *symbol2map;
