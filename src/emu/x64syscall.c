@@ -571,6 +571,40 @@ static long fork_like_clone(x64emu_t* emu, uint64_t flags, uintptr_t stack, int*
     return pid;
 }
 
+// Fase 9.3: BOX64_TMPDIR path rewriting for guest /tmp access.
+// Some guests (Wine's wineserver hardcodes /tmp/.wine-<uid>) assume a
+// /tmp directory exists; on Android there is none and the app cannot
+// create one at the FS root. When BOX64_TMPDIR is set, guest paths
+// under /tmp/ are remapped to $BOX64_TMPDIR/ in path syscalls.
+// Returns a newly allocated translated string, or NULL if not applicable.
+// Non-static: also used by wrappedlibc.c path wrappers (Fase 9.3).
+static const char* box64_tmpdir_override(void)
+{
+    static const char* v = NULL;
+    static int init = 0;
+    if(!init) {
+        init = 1;
+        v = getenv("BOX64_TMPDIR");
+        if(v && !*v) v = NULL;
+    }
+    return v;
+}
+char* box64_translate_tmp_path(const char* path)
+{
+    const char* ov = box64_tmpdir_override();
+    if(!ov || !path) return NULL;
+    if(!strcmp(path, "/tmp"))
+        return box_strdup(ov);
+    if(!strncmp(path, "/tmp/", 5)) {
+        char* r = (char*)box_malloc(strlen(ov) + strlen(path + 4) + 1);
+        if(!r) return NULL;
+        strcpy(r, ov);
+        strcat(r, path + 4);
+        return r;
+    }
+    return NULL;
+}
+
 void EXPORT x64Syscall(x64emu_t *emu)
 {
     // check if it's a wine process, then filter the syscall (simulate SECCMP)
@@ -616,6 +650,51 @@ void EXPORT x64Syscall_linux(x64emu_t *emu)
     uint32_t cnt = sizeof(syscallwrap) / sizeof(scwrap_t);
     // __NR_io_setup is 0, so syscallwrap[s].nats alone is not enough
     if(s<cnt && !(syscallwrap[s].nats == 0 && syscallwrap[s].nbpars == 0)) {
+        // Fase 9.3: BOX64_TMPDIR rewriting for table-dispatched path syscalls.
+        uint64_t orig_rdi = R_RDI, orig_rsi = R_RSI, orig_rdx = R_RDX;
+        char *tp0 = NULL, *tp1 = NULL, *tp2 = NULL;
+        void* tbind = NULL;
+        if(box64_tmpdir_override()) {
+            switch(s) {
+                case 21: case 83: case 84: case 87: case 89: // access/mkdir/rmdir/unlink/readlink
+                    tp0 = box64_translate_tmp_path((char*)R_RDI);
+                    if(tp0) R_RDI = (uint64_t)(uintptr_t)tp0;
+                    break;
+                case 82: case 86: // rename/link: both paths
+                    tp0 = box64_translate_tmp_path((char*)R_RDI);
+                    if(tp0) R_RDI = (uint64_t)(uintptr_t)tp0;
+                    tp1 = box64_translate_tmp_path((char*)R_RSI);
+                    if(tp1) R_RSI = (uint64_t)(uintptr_t)tp1;
+                    break;
+                case 258: case 263: case 269: case 262: case 332: // *at family (path in RSI)
+                    tp1 = box64_translate_tmp_path((char*)R_RSI);
+                    if(tp1) R_RSI = (uint64_t)(uintptr_t)tp1;
+                    break;
+                case 265: // linkat: paths in RSI and RDX
+                    tp1 = box64_translate_tmp_path((char*)R_RSI);
+                    if(tp1) R_RSI = (uint64_t)(uintptr_t)tp1;
+                    tp2 = box64_translate_tmp_path((char*)R_RDX);
+                    if(tp2) R_RDX = (uint64_t)(uintptr_t)tp2;
+                    break;
+                case 42: case 49: // connect/bind on AF_UNIX sockets
+                    if(R_RDX > 2 && R_RDX < 4096 && *(uint16_t*)R_RSI == 1) {
+                        char* ts = box64_translate_tmp_path((char*)R_RSI + 2);
+                        if(ts) {
+                            if(strlen(ts) + 3 <= R_RDX && strlen(ts) < 108) {
+                                tbind = box_malloc(R_RDX);
+                                if(tbind) {
+                                    memcpy(tbind, (void*)R_RSI, R_RDX);
+                                    strcpy((char*)tbind + 2, ts);
+                                    R_RSI = (uint64_t)(uintptr_t)tbind;
+                                }
+                            }
+                            box_free(ts);
+                        }
+                    }
+                    break;
+                default: break;
+            }
+        }
         int sc = syscallwrap[s].nats;
         switch(syscallwrap[s].nbpars) {
             case 0: S_RAX = syscall(sc); break;
@@ -643,6 +722,9 @@ void EXPORT x64Syscall_linux(x64emu_t *emu)
                 emu->quit = 1;
                 return;
         }
+        // Fase 9.3: restore guest registers and drop translated copies.
+        R_RDI = orig_rdi; R_RSI = orig_rsi; R_RDX = orig_rdx;
+        box_free(tp0); box_free(tp1); box_free(tp2); box_free(tbind);
         if(S_EAX==-1 && errno>0)
             S_RAX = -errno;
         if(log) snprintf(buffret, 127, "0x%x%s", R_EAX, buff2);
@@ -663,7 +745,7 @@ void EXPORT x64Syscall_linux(x64emu_t *emu)
         case 2: // sys_open
             if (log) snprintf(buff2, 127, "[sys_open \"%s\", 0x%x]", (char*)R_RDI, of_convert(R_ESI));
             //S_RAX = open((void*)R_EDI, of_convert(R_ESI), R_EDX);
-            S_RAX = my_open(emu, (void*)R_RDI, of_convert(R_ESI), R_EDX);
+            { char* tp = box64_translate_tmp_path((char*)R_RDI); S_RAX = my_open(emu, tp?tp:(void*)R_RDI, of_convert(R_ESI), R_EDX); box_free(tp); }
             if(S_RAX==-1)
                 S_RAX = -errno;
             break;
@@ -673,7 +755,7 @@ void EXPORT x64Syscall_linux(x64emu_t *emu)
                 S_RAX = -errno;
             break;
         case 4: // sys_stat
-            S_RAX = my_stat(emu, (void*)R_RDI, (void*)R_RSI);
+            { char* tp = box64_translate_tmp_path((char*)R_RDI); S_RAX = my_stat(emu, tp?tp:(void*)R_RDI, (void*)R_RSI); box_free(tp); }
             if(S_RAX==-1)
                 S_RAX = -errno;
             break;
@@ -690,7 +772,7 @@ void EXPORT x64Syscall_linux(x64emu_t *emu)
             break;
         #endif
         case 6: // sys_lstat
-            S_RAX = my_lstat(emu, (void*)R_RDI, (void*)R_RSI);
+            { char* tp = box64_translate_tmp_path((char*)R_RDI); S_RAX = my_lstat(emu, tp?tp:(void*)R_RDI, (void*)R_RSI); box_free(tp); }
             if(S_RAX==-1)
                 S_RAX = -errno;
             break;
@@ -916,14 +998,14 @@ void EXPORT x64Syscall_linux(x64emu_t *emu)
         #endif
         #ifndef __NR_mkdir
         case 83: // sys_mkdir
-            S_RAX = mkdir((void*)R_RDI, R_ESI);
+            { char* tp = box64_translate_tmp_path((char*)R_RDI); S_RAX = mkdir(tp?tp:(void*)R_RDI, R_ESI); box_free(tp); }
             if(S_RAX==-1)
                 S_RAX = -errno;
         break;
         #endif
         #ifndef __NR_rmdir
         case 84: // sys_rmdir
-            S_RAX = rmdir((void*)R_RDI);
+            { char* tp = box64_translate_tmp_path((char*)R_RDI); S_RAX = rmdir(tp?tp:(void*)R_RDI); box_free(tp); }
             if(S_RAX==-1)
                 S_RAX = -errno;
         break;
@@ -1053,13 +1135,13 @@ void EXPORT x64Syscall_linux(x64emu_t *emu)
         #ifndef NOALIGN
         case 257:
             if (log) snprintf(buff2, 127, "[sys_openat %d, \"%s\", 0x%x]", S_EDI, (char*)R_RSI, of_convert(R_EDX));
-            S_RAX = syscall(__NR_openat, S_EDI, (void*)R_RSI, of_convert(S_EDX), R_R10d);
+            { char* tp = box64_translate_tmp_path((char*)R_RSI); S_RAX = syscall(__NR_openat, S_EDI, tp?tp:(void*)R_RSI, of_convert(S_EDX), R_R10d); box_free(tp); }
             if(S_RAX==-1)
                 S_RAX = -errno;
             break;
         #endif
         case 262:
-            S_RAX = my_fstatat(emu, S_EDI, (char*)R_RSI, (void*)R_RDX, S_R10d);
+            { char* tp = box64_translate_tmp_path((char*)R_RSI); S_RAX = my_fstatat(emu, S_EDI, tp?tp:(char*)R_RSI, (void*)R_RDX, S_R10d); box_free(tp); }
             if (log) snprintf(buff2, 127, "[sys_fstatat %d, \"%s\", %p, 0x%x]", S_EDI, (char*)R_RSI, (void*)R_RDX, S_R10d);
             if(S_RAX==-1)
                 S_RAX = -errno;

@@ -12,27 +12,27 @@
 
 typedef void (*sighandler_t)(int);
 
-#ifdef ANDROID
+// x86_64 guest sigset: 1024 bits (128 bytes), like glibc's on x86_64.
+// Do not use the host sigset_t here: Bionic's is only 8 bytes on LP64
+// (it exposes 64 signals), and using it would shift sa_flags/sa_restorer
+// and make Box64 read the handler from the middle of the mask.
+// (x64_sigset_t in signal_private.h follows the host size and is not
+// suitable for the guest-facing sigaction ABI.)
+typedef struct x64_sigaction_sigset_s {
+	uint64_t __val[16];
+} x64_sigaction_sigset_t;
+
+// Must match the x86_64 glibc ABI regardless of the host libc:
+// handler@0, mask@8 (128 bytes), flags@136, restorer@144.
 typedef struct x64_sigaction_s {
-	int sa_flags;
 	union {
 	  sighandler_t _sa_handler;
 	  void (*_sa_sigaction)(int, siginfo_t *, void *);
 	} _u;
-	sigset_t sa_mask;
-	void (*sa_restorer)(void);
-} x64_sigaction_t;
-#else
-typedef struct x64_sigaction_s {
-	union {
-	  sighandler_t _sa_handler;
-	  void (*_sa_sigaction)(int, siginfo_t *, void *);
-	} _u;
-	sigset_t sa_mask;
+	x64_sigaction_sigset_t sa_mask;
 	uint32_t sa_flags;
 	void (*sa_restorer)(void);
 } x64_sigaction_t;
-#endif
 
 typedef struct x64_sigaction_restorer_s {
 	union {

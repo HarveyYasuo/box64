@@ -33,7 +33,24 @@ void* my_mmap64(x64emu_t* emu, void *addr, unsigned long length, int prot, int f
 extern int running32bits;
 extern box64env_t box64env;
 
-EXPORT void* mmap64(void *addr, unsigned long length, int prot, int flags, int fd, ssize_t offset)
+// Fase 9.3 (Android/Bionic): these plain mmap/munmap definitions exist so
+// Box64's own host code gets the custommem semantics. With default
+// visibility they also interpose on libc.so's PLT references: Bionic's
+// jemalloc calls mmap() for extent allocation and lands in the guest
+// mmap64 below, whose setProtection path allocates again (Rust BTreeMap)
+// and deadlocks on jemalloc's arenas lock. Hidden visibility keeps
+// intra-component binding for Box64 itself while libc.so keeps using
+// Bionic's real mmap (protected visibility is NOT enough here: it only
+// stops interposition of the defining component's own references, other
+// components still bind to the executable's symbol). Guest code goes
+// through my_mmap64 (wrappedlibc), which stays default-visibility.
+#ifdef __ANDROID__
+#define EXPORT_MMAP __attribute__((visibility("hidden")))
+#else
+#define EXPORT_MMAP EXPORT
+#endif
+
+EXPORT_MMAP void* mmap64(void *addr, unsigned long length, int prot, int flags, int fd, ssize_t offset)
 {
     void* ret;
     if(!addr && ((running32bits && BOX64ENV(mmap32)) || (flags&MAP_32BIT) || box64_is32bits))
@@ -44,9 +61,9 @@ EXPORT void* mmap64(void *addr, unsigned long length, int prot, int flags, int f
         setProtection((uintptr_t)ret, length, prot);
     return ret;
 }
-EXPORT void* mmap(void *addr, unsigned long length, int prot, int flags, int fd, ssize_t offset) __attribute__((alias("mmap64")));
+EXPORT_MMAP void* mmap(void *addr, unsigned long length, int prot, int flags, int fd, ssize_t offset) __attribute__((alias("mmap64")));
 
-EXPORT int munmap(void* addr, unsigned long length)
+EXPORT_MMAP int munmap(void* addr, unsigned long length)
 {
     int ret = InternalMunmap(addr, length);
     if(!ret && custommem_mapallmem_active()) {

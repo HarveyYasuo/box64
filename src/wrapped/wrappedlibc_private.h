@@ -9,7 +9,11 @@ GO(abort, vFv)
 GO(abs, iFi)
 GO(accept, iFipp)
 GO(accept4, iFippi)
+#ifdef ANDROID
+GOWM(access, iFEpi)
+#else
 GOW(access, iFpi)
+#endif
 GO(acct, iFp)
 GOW(addmntent, iFSp)
 GOW(addseverity, iFip)
@@ -79,10 +83,14 @@ GOW(basename, pFp)
 GO(bcmp, iFppL)
 GO(bcopy, vFppL)
 //GO(bdflush, 
+#ifdef ANDROID
+GOWM(bind, iFEipu)
+#else
 GOW(bind, iFipu)
+#endif
 GO(bindresvport, iFip)
-GOW(bindtextdomain, pFpp)
-GOW(bind_textdomain_codeset, pFpp)
+GOM(bindtextdomain, pFpp)
+GOM(bind_textdomain_codeset, pFpp)
 GOWM(brk, iFEp)
 //GO(__bsd_getpgrp, 
 GO2(bsd_signal, pFEip, my_signal)
@@ -118,11 +126,19 @@ GOM(cfree, vFp) //%noE
 GO(cfsetispeed, iFpu)
 GO(cfsetospeed, iFpu)
 GO(cfsetspeed, iFpu)
+#ifdef ANDROID
+GOWM(chdir, iFEp)
+#else
 GOW(chdir, iFp)
+#endif
 DATA(__check_rhosts_file, 8)
 //GO(chflags, 
 //GO(__chk_fail, 
+#ifdef ANDROID
+GOWM(chmod, iFEpu)
+#else
 GOW(chmod, iFpu)
+#endif
 GOW(chown, iFpuu)
 GO(chroot, iFp)
 GOW(clearenv, iFv)
@@ -196,10 +212,18 @@ GOM(cnd_wait, iFEpp)
 GO(confstr, LFipL)
 GO(__confstr_chk, LFipLL)
 GOW(__connect, iFipu)
+#ifdef ANDROID
+GOWM(connect, iFEipu)
+#else
 GOW(connect, iFipu)
+#endif
 GO(copy_file_range, lFipipLu)
 //GO(__copy_grp, 
+#ifdef ANDROID
+GOWM(creat, iFEpu)
+#else
 GOW(creat, iFpu)
+#endif
 GOW(creat64, iFpu)
 //GO(create_module, 
 GO(ctermid, pFp)
@@ -236,9 +260,9 @@ GOM(__cxa_thread_atexit_impl, iFEppp)
 GO(daemon, iFii)
 DATAB(__daylight, 4)
 DATA(daylight, 4)
-GO(__dcgettext, pFppi)
-GOW(dcgettext, pFppi)
-GOW(dcngettext, pFpppLi)
+GOM(__dcgettext, pFppi)
+GOM(dcgettext, pFppi)
+GOM(dcngettext, pFpppLi)
 //GO(__default_morecore, 
 #ifdef STATICBUILD
 //GO(delete_module, 
@@ -247,8 +271,8 @@ GOW(dcngettext, pFpppLi)
 GOM(delete_module, iFEpu)
 GO(des_setparity, vFp)
 #endif
-GO(__dgettext, pFpp)
-GOW(dgettext, pFpp)
+GOM(__dgettext, pFpp)
+GOM(dgettext, pFpp)
 GO(difftime, dFll)
 GO(dirfd, iFp)
 GO(dirname, pFp)
@@ -269,7 +293,7 @@ GO(_dl_mcount_wrapper_check, vFp)
 //GO(_dl_signal_exception, 
 //GO(_dl_sym, 
 //GO(_dl_vsym, 
-GOW(dngettext, pFpppL)
+GOM(dngettext, pFpppL)
 GOW(dn_skipname, iFpp)
 GOM(dprintf, iFEipV)
 GOM(__dprintf_chk, iFEiipV)
@@ -398,7 +422,7 @@ GOWM(fcntl64, iFEiiN)
 GO(fcvt, pFdipp)
 GO(fcvt_r, iFdipppL)
 GO(fdatasync, iFi)
-GO(__fdelt_chk, LFL)
+GOM(__fdelt_chk, LFL)
 //GO(__fdelt_warn, 
 //GO(fdetach, 
 GO(fdopen, SFip)
@@ -491,7 +515,7 @@ GOM(free, vFp) //%noE
 GOM(free_aligned_sized, vFpLL) //%noE
 GOM(free_sized, vFpL) //%noE
 #endif
-GO(freeaddrinfo, vFp)
+GOM(freeaddrinfo, vFp)
 GOW(freeifaddrs, vFp)
 GO(__freelocale, vFp)
 GOW(freelocale, vFp)
@@ -563,7 +587,7 @@ GO(gai_suspend, iFpip)
 //GO(__gconv_get_modules_db, 
 //GO(__gconv_transliterate, 
 GO(gcvt, pFdip)
-GO(getaddrinfo, iFpppp)
+GOM(getaddrinfo, iFpppp)
 //GOM(getaddrinfo_a, iFipip)
 GO(getaliasbyname, pFp)
 GO(getaliasbyname_r, iFpppLp)
@@ -749,7 +773,7 @@ GO(getspent_r, iFppLp)
 GO(getspnam, pFp)
 GO(getspnam_r, iFpppLp)
 GO(getsubopt, iFppp)
-GOW(gettext, pFp)
+GOM(gettext, pFp)
 GOW(gettid, iFv)
 GO(__gettimeofday, iFpp)
 GO(gettimeofday, iFpp)
@@ -804,7 +828,7 @@ GOW(hdestroy, vFv)
 GOW(hdestroy_r, vFp)
 //DATA(h_errlist, 
 //DATAB(__h_errno, 
-GO(__h_errno_location, pFv)
+GOM(__h_errno_location, pFv)
 GO(herror, vFp)
 #ifdef STATICBUILD
 //GO(host2netname, 
@@ -867,7 +891,7 @@ GOM(__inet_pton_chk, iFEippL)
 GO(initgroups, iFpu)
 GOM(init_module, iFEpLp)
 GO(initstate, pFupL)
-GO(initstate_r, iFupLp)
+GOM(initstate_r, iFupLp)
 GO(innetgr, iFpppp)
 GO(inotify_add_watch, iFipu)
 GO(inotify_init, iFv)
@@ -1248,7 +1272,11 @@ GO(__libc_system, iFp)
 //GO(__libc_thread_freeres, 
 GOM(__libc_valloc, pFL) //%noE
 //GO(__libc_vfork, 
+#ifdef ANDROID
+GOWM(link, iFEpp)
+#else
 GOW(link, iFpp)
+#endif
 GO(linkat, iFipipi)
 GOW(listen, iFii)
 GO(listxattr, lFppL)
@@ -1338,8 +1366,16 @@ GO(__memset_chk, pFpiLL)
 //GO(__mempcpy_small, 
 //GO(__merge_grp, 
 GO(mincore, iFpLp)
+#ifdef ANDROID
+GOWM(mkdir, iFEpu)
+#else
 GOW(mkdir, iFpu)
+#endif
+#ifdef ANDROID
+GOM(mkdirat, iFEipu)
+#else
 GO(mkdirat, iFipu)
+#endif
 GO(mkdtemp, pFp)
 GO(mkfifo, iFpu)
 GO(mkfifoat, iFipu)
@@ -1436,12 +1472,12 @@ GOW(newlocale, pFipp)
 //GO(nfsservctl, 
 GOM(nftw, iFEppii)
 GOM(nftw64, iFEppii)
-GOW(ngettext, pFppL)
+GOM(ngettext, pFppL)
 GO(nice, iFi)
 //DATAB(_nl_domain_bindings, 
-GO(nl_langinfo, pFi)
-GO(__nl_langinfo_l, pFip)
-GOW(nl_langinfo_l, pFip)
+GOM(nl_langinfo, pFi)
+GOM(__nl_langinfo_l, pFip)
+GOWM(nl_langinfo_l, pFip)
 DATAB(_nl_msg_cat_cntr, 4)
 GO(nrand48, lFp)
 GOW(nrand48_r, iFppp)
@@ -1493,14 +1529,26 @@ GO(__open_2, iFpO)
 GOWM(open64, iFEpON)
 GO(__open64_2, iFpO)
 //GO(__open64_nocancel, 
+#ifdef ANDROID
+GOWM(openat, iFEipON)
+#else
 GOW(openat, iFipON)
+#endif
 GO(__openat_2, iFipO)
+#ifdef ANDROID
+GOWM(openat64, iFEipON)
+#else
 GOW(openat64, iFipON)
+#endif
 GO(__openat64_2, iFipO)
 GO(open_by_handle_at, iFipi)
 GOW(open_tree, iFipu)
 //GO(__open_catalog, 
+#ifdef ANDROID
+GOWM(opendir, pFEp)
+#else
 GOW(opendir, pFp)
+#endif
 GO(openlog, vFpii)
 #ifdef ANDROID
 GO(open_memstream, SFpp)
@@ -1675,7 +1723,7 @@ GO(quotactl, iFipip)
 GO(raise, iFi)
 GO(rand, iFv)
 GOW(random, lFv)
-GOW(random_r, iFpp)
+GOM(random_r, iFpp)
 GO(rand_r, iFp)
 GO(__rawmemchr, pFpi)
 GO(rawmemchr, pFpi)
@@ -1729,7 +1777,11 @@ GOW(re_match_2, iFppipiipi)
 GO(remove, iFp)
 GO(removexattr, iFpp)
 GO(remque, vFp)
+#ifdef ANDROID
+GOM(rename, iFEpp)
+#else
 GO(rename, iFpp)
+#endif
 GOW(renameat, iFipip)
 GOW(renameat2, iFipipu)
 //DATAB(_res, 
@@ -1739,10 +1791,13 @@ GOW(re_set_registers, vFppupp)
 GOW(re_set_syntax, LFL)
 //DATAB(_res_hconf, 
 GO(__res_iclose, vFpi)
-GO(__res_init, iFv)
+GOM(__res_init, iFv)
 GO(__res_nclose, vFp)
 GO(__res_ninit, iFp)
 GO(res_nsearch, iFppiipi)
+// res_query: Bionic solo exporta res_query (sin __res_query) y
+// dnsapi.so de Wine lo pide desde libc; wrapper propio con nombre único.
+GO2(res_query, iFEpiipi, my_box64_res_query)
 //GO(__resolv_context_get, 
 //GO(__resolv_context_get_override, 
 //GO(__resolv_context_get_preinit, 
@@ -1753,7 +1808,7 @@ GO(res_nsearch, iFppiipi)
 #else
 GO(__res_randomid, uFv)
 #endif
-GO(__res_state, pFv)
+GOM(__res_state, pFv)
 //DATAB(re_syntax_options, 8)
 GOW(revoke, iFp)
 GO(rewind, vFS)
@@ -1762,7 +1817,11 @@ GO(rexec, iFpipppp)
 GO(rexec_af, iFpippppW)
 //DATAB(rexecoptions, 
 GO(rindex, pFpi)
+#ifdef ANDROID
+GOWM(rmdir, iFEp)
+#else
 GOW(rmdir, iFp)
+#endif
 #ifdef STATICBUILD
 //DATAB(rpc_createerr, 
 //GO(_rpc_dtablesize, iFv)
@@ -1890,7 +1949,7 @@ GOW(setsockopt, iFiiipu)
 GO(setsourcefilter, iFiupuuup)
 GO(setspent, vFv)
 GOW(setstate, pFp)
-GOW(setstate_r, iFpp)
+GOM(setstate_r, iFpp)
 GOW(settimeofday, iFpp)
 GOW(setttyent, iFv)
 GOW(setuid, iFu)
@@ -1908,10 +1967,10 @@ GOW(sgetsgent_r, iFpppLp)
 #endif
 GO(sgetspent, pFp)
 GOW(sgetspent_r, iFpppLp)
-GO(shmat, pFipi)
-GO(shmctl, iFiip)
-GO(shmdt, iFp)
-GO(shmget, iFiLi)
+GOM(shmat, pFipi)
+GOM(shmctl, iFiip)
+GOM(shmdt, iFp)
+GOM(shmget, iFiLi)
 GOW(shutdown, iFii)
 GOWM(__sigaction, iFEipp)
 GOWM(sigaction, iFEipp)
@@ -1982,7 +2041,7 @@ GOW(srand, vFu)
 GO(srand48, vFl)
 GO(srand48_r, iFlp)
 GOW(srandom, vFu)
-GOW(srandom_r, iFup)
+GOM(srandom_r, iFup)
 GOM(sscanf, iFEppV)
 //GOWM(ssignal, pFip)
 //GO(sstk, 
@@ -2090,12 +2149,16 @@ GO(strtod, dFpp)
 GO(__strtod_internal, dFppi)
 GO(__strtod_l, dFppp)
 GOW(strtod_l, dFppp)
-//GO(__strtod_nan, 
+// glibc's private NaN parsers: the emulated libm.so.6 (forced on Android)
+// imports them from libc.so.6. Bionic doesn't export them; the Android
+// build provides Bionic-backed implementations in wrappedlibc.c, while
+// glibc hosts resolve their own symbols.
+GO(__strtod_nan, dFppi)
 GO(strtof, fFpp)
 GOD(strtof128, DFpp, strtof64)
 //GO(__strtof128_internal, 
 //GOW(strtof128_l, 
-//GO(__strtof128_nan, 
+GOD(__strtof128_nan, DFppi, __strtod_nan)
 GOW(strtof32, fFpp)
 GOW(strtof32_l, fFppp)
 GOW(strtof32x, dFpp)
@@ -2107,7 +2170,7 @@ GOWD(strtof64x_l, DFppp, strtof32x_l)
 GO(__strtof_internal, fFppi)
 GO(__strtof_l, fFppp)
 GOW(strtof_l, fFppp)
-//GO(__strtof_nan, 
+GO(__strtof_nan, fFppi)
 GO(strtoimax, IFppi)
 GO2(__isoc23_strtoimax, IFppi, strtoimax)
 GO2(__isoc23_strtoll_l, IFppip, strtoll_l)
@@ -2125,7 +2188,7 @@ GOD(strtold, DFpp, strtod)
 GOD(__strtold_internal, DFppi, __strtod_internal)
 GOD(__strtold_l, DFppp, __strtod_l)
 GOWD(strtold_l, DFppp, strtod_l)
-//GO(__strtold_nan, 
+GOD(__strtold_nan, DFppi, __strtod_nan)
 GO(__strtol_internal, lFppii)
 GO(__strtol_l, lFppip)
 GO(strtol_l, lFppip)
@@ -2269,7 +2332,7 @@ GO(tempnam, pFpp)
 #else
 GOM(tempnam, pFEpp)
 #endif
-GOW(textdomain, pFp)
+GOM(textdomain, pFp)
 //GO(__tfind, 
 GOWM(tfind, pFEppp)
 GOW(tgkill, iFiii)
@@ -2337,7 +2400,11 @@ GOW(towupper, uFu)
 GO(__towupper_l, iFip)
 GOW(towupper_l, uFup)
 //GO(tr_break, 
+#ifdef ANDROID
+GOM(truncate, iFEpl)
+#else
 GO(truncate, iFpl)
+#endif
 GO(truncate64, iFpI)
 //GO(__tsearch, 
 GOWM(tsearch, pFEppp)
@@ -2366,8 +2433,16 @@ GOWM(uname, iFp)
 GO(__underflow, iFp)
 GOW(ungetc, iFiS)
 GO(ungetwc, uFuS)
+#ifdef ANDROID
+GOWM(unlink, iFEp)
+#else
 GOW(unlink, iFp)
+#endif
+#ifdef ANDROID
+GOM(unlinkat, iFEipi)
+#else
 GO(unlinkat, iFipi)
+#endif
 GO(unlockpt, iFi)
 GOW(unsetenv, iFp)
 GO(unshare, iFi)

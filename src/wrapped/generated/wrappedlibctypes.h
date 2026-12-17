@@ -26,6 +26,7 @@ typedef intptr_t (*lFi_t)(int32_t);
 typedef uintptr_t (*LFL_t)(uintptr_t);
 typedef uintptr_t (*LFp_t)(void*);
 typedef void* (*pFv_t)(void);
+typedef void* (*pFi_t)(int32_t);
 typedef void* (*pFl_t)(intptr_t);
 typedef void* (*pFL_t)(uintptr_t);
 typedef void* (*pFp_t)(void*);
@@ -40,6 +41,7 @@ typedef int32_t (*iFip_t)(int32_t, void*);
 typedef int32_t (*iFup_t)(uint32_t, void*);
 typedef int32_t (*iFpi_t)(void*, int32_t);
 typedef int32_t (*iFpu_t)(void*, uint32_t);
+typedef int32_t (*iFpl_t)(void*, intptr_t);
 typedef int32_t (*iFpL_t)(void*, uintptr_t);
 typedef int32_t (*iFpp_t)(void*, void*);
 typedef int32_t (*iFpV_t)(void*, ...);
@@ -63,7 +65,9 @@ typedef int32_t (*iFiiu_t)(int32_t, int32_t, uint32_t);
 typedef int32_t (*iFiip_t)(int32_t, int32_t, void*);
 typedef int32_t (*iFiiN_t)(int32_t, int32_t, ...);
 typedef int32_t (*iFiuu_t)(int32_t, uint32_t, uint32_t);
+typedef int32_t (*iFiLi_t)(int32_t, uintptr_t, int32_t);
 typedef int32_t (*iFiLp_t)(int32_t, uintptr_t, void*);
+typedef int32_t (*iFipi_t)(int32_t, void*, int32_t);
 typedef int32_t (*iFipu_t)(int32_t, void*, uint32_t);
 typedef int32_t (*iFipp_t)(int32_t, void*, void*);
 typedef int32_t (*iFipV_t)(int32_t, void*, ...);
@@ -83,8 +87,11 @@ typedef intptr_t (*lFipV_t)(int32_t, void*, ...);
 typedef intptr_t (*lFppL_t)(void*, void*, uintptr_t);
 typedef intptr_t (*lFppS_t)(void*, void*, void*);
 typedef uintptr_t (*LFppL_t)(void*, void*, uintptr_t);
+typedef void* (*pFipi_t)(int32_t, void*, int32_t);
 typedef void* (*pFpip_t)(void*, int32_t, void*);
 typedef void* (*pFpLL_t)(void*, uintptr_t, uintptr_t);
+typedef void* (*pFppi_t)(void*, void*, int32_t);
+typedef void* (*pFppL_t)(void*, void*, uintptr_t);
 typedef void* (*pFppp_t)(void*, void*, void*);
 typedef void* (*pFppV_t)(void*, void*, ...);
 typedef void (*vFiipV_t)(int32_t, int32_t, void*, ...);
@@ -101,6 +108,8 @@ typedef int32_t (*iFipii_t)(int32_t, void*, int32_t, int32_t);
 typedef int32_t (*iFipup_t)(int32_t, void*, uint32_t, void*);
 typedef int32_t (*iFippi_t)(int32_t, void*, void*, int32_t);
 typedef int32_t (*iFippL_t)(int32_t, void*, void*, uintptr_t);
+typedef int32_t (*iFipON_t)(int32_t, void*, int32_t, ...);
+typedef int32_t (*iFupLp_t)(uint32_t, void*, uintptr_t, void*);
 typedef int32_t (*iFpipp_t)(void*, int32_t, void*, void*);
 typedef int32_t (*iFpipV_t)(void*, int32_t, void*, ...);
 typedef int32_t (*iFpipA_t)(void*, int32_t, void*, va_list);
@@ -112,6 +121,7 @@ typedef intptr_t (*lFippL_t)(int32_t, void*, void*, uintptr_t);
 typedef intptr_t (*lFuipp_t)(uint32_t, int32_t, void*, void*);
 typedef intptr_t (*lFppiS_t)(void*, void*, int32_t, void*);
 typedef intptr_t (*lFppLL_t)(void*, void*, uintptr_t, uintptr_t);
+typedef void* (*pFpppL_t)(void*, void*, void*, uintptr_t);
 typedef void (*vFpiipV_t)(void*, int32_t, int32_t, void*, ...);
 typedef void (*vFpLLpp_t)(void*, uintptr_t, uintptr_t, void*, void*);
 typedef int32_t (*iFiipup_t)(int32_t, int32_t, void*, uint32_t, void*);
@@ -124,12 +134,14 @@ typedef int32_t (*iFipipu_t)(int32_t, void*, int32_t, void*, uint32_t);
 typedef int32_t (*iFipipp_t)(int32_t, void*, int32_t, void*, void*);
 typedef int32_t (*iFipupL_t)(int32_t, void*, uint32_t, void*, uintptr_t);
 typedef int32_t (*iFipppp_t)(int32_t, void*, void*, void*, void*);
+typedef int32_t (*iFpiipi_t)(void*, int32_t, int32_t, void*, int32_t);
 typedef int32_t (*iFpiipp_t)(void*, int32_t, int32_t, void*, void*);
 typedef int32_t (*iFpilpV_t)(void*, int32_t, intptr_t, void*, ...);
 typedef int32_t (*iFpuppp_t)(void*, uint32_t, void*, void*, void*);
 typedef intptr_t (*lFippLL_t)(int32_t, void*, void*, uintptr_t, uintptr_t);
 typedef void* (*pFpLLiN_t)(void*, uintptr_t, uintptr_t, int32_t, ...);
 typedef void* (*pFppLLp_t)(void*, void*, uintptr_t, uintptr_t, void*);
+typedef void* (*pFpppLi_t)(void*, void*, void*, uintptr_t, int32_t);
 typedef void* (*pFpppLp_t)(void*, void*, void*, uintptr_t, void*);
 typedef void (*vFiipupV_t)(int32_t, int32_t, void*, uint32_t, void*, ...);
 typedef int32_t (*iFpipupp_t)(void*, int32_t, void*, uint32_t, void*, void*);
@@ -157,7 +169,9 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(cfree, vFp_t) \
 	GO(cnd_destroy, vFp_t) \
 	GO(free, vFp_t) \
+	GO(freeaddrinfo, vFp_t) \
 	GO(__getpagesize, iFv_t) \
+	GO(__res_init, iFv_t) \
 	GO(fork, iFv_t) \
 	GO(getpagesize, iFv_t) \
 	GO(sched_getcpu, iFv_t) \
@@ -168,24 +182,32 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(at_quick_exit, iFp_t) \
 	GO(atexit, iFp_t) \
 	GO(brk, iFp_t) \
+	GO(chdir, iFp_t) \
 	GO(cnd_broadcast, iFp_t) \
 	GO(cnd_init, iFp_t) \
 	GO(cnd_signal, iFp_t) \
 	GO(getcontext, iFp_t) \
 	GO(register_printf_type, iFp_t) \
+	GO(rmdir, iFp_t) \
 	GO(setcontext, iFp_t) \
 	GO(setjmp, iFp_t) \
+	GO(shmdt, iFp_t) \
 	GO(stime, iFp_t) \
 	GO(uname, iFp_t) \
+	GO(unlink, iFp_t) \
 	GO(_ITM_RU1, CFp_t) \
 	GO(_ITM_RU4, uFp_t) \
 	GO(_ITM_RU8, UFp_t) \
 	GO(syscall, lFv_t) \
 	GO(__sysconf, lFi_t) \
 	GO(sysconf, lFi_t) \
+	GO(__fdelt_chk, LFL_t) \
 	GO(getauxval, LFL_t) \
 	GO(malloc_usable_size, LFp_t) \
+	GO(__h_errno_location, pFv_t) \
+	GO(__res_state, pFv_t) \
 	GO(get_current_dir_name, pFv_t) \
+	GO(nl_langinfo, pFi_t) \
 	GO(__sbrk, pFl_t) \
 	GO(sbrk, pFl_t) \
 	GO(_ZGTtnaX, pFL_t) \
@@ -201,9 +223,12 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(canonicalize_file_name, pFp_t) \
 	GO(fts64_read, pFp_t) \
 	GO(fts_read, pFp_t) \
+	GO(gettext, pFp_t) \
 	GO(mallinfo, pFp_t) \
 	GO(mallinfo2, pFp_t) \
+	GO(opendir, pFp_t) \
 	GO(strdup, pFp_t) \
+	GO(textdomain, pFp_t) \
 	GO(wcsdup, pFp_t) \
 	GO(__longjmp_chk, vFpi_t) \
 	GO(_longjmp, vFpi_t) \
@@ -230,12 +255,18 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(getrlimit, iFup_t) \
 	GO(getrlimit64, iFup_t) \
 	GO(setrlimit, iFup_t) \
+	GO(srandom_r, iFup_t) \
 	GO(__sigsetjmp, iFpi_t) \
+	GO(access, iFpi_t) \
 	GO(backtrace, iFpi_t) \
 	GO(mtx_init, iFpi_t) \
 	GO(sigsetjmp, iFpi_t) \
+	GO(chmod, iFpu_t) \
+	GO(creat, iFpu_t) \
 	GO(delete_module, iFpu_t) \
 	GO(fsopen, iFpu_t) \
+	GO(mkdir, iFpu_t) \
+	GO(truncate, iFpl_t) \
 	GO(munmap, iFpL_t) \
 	GO(__cxa_at_quick_exit, iFpp_t) \
 	GO(__vprintf_chk, iFpp_t) \
@@ -243,8 +274,12 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(dl_iterate_phdr, iFpp_t) \
 	GO(execv, iFpp_t) \
 	GO(execvp, iFpp_t) \
+	GO(link, iFpp_t) \
 	GO(lstat, iFpp_t) \
 	GO(lstat64, iFpp_t) \
+	GO(random_r, iFpp_t) \
+	GO(rename, iFpp_t) \
+	GO(setstate_r, iFpp_t) \
 	GO(sigaltstack, iFpp_t) \
 	GO(stat, iFpp_t) \
 	GO(stat64, iFpp_t) \
@@ -266,8 +301,10 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(vwprintf, iFpA_t) \
 	GO(vwscanf, iFpA_t) \
 	GO(_IO_file_stat, iFSp_t) \
+	GO(__nl_langinfo_l, pFip_t) \
 	GO(__sysv_signal, pFip_t) \
 	GO(bsd_signal, pFip_t) \
+	GO(nl_langinfo_l, pFip_t) \
 	GO(signal, pFip_t) \
 	GO(sigset, pFip_t) \
 	GO(sysv_signal, pFip_t) \
@@ -285,8 +322,12 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(getcwd, pFpL_t) \
 	GO(realloc, pFpL_t) \
 	GO(strndup, pFpL_t) \
+	GO(__dgettext, pFpp_t) \
 	GO(__libc_dlsym, pFpp_t) \
 	GO(__realpath_chk, pFpp_t) \
+	GO(bind_textdomain_codeset, pFpp_t) \
+	GO(bindtextdomain, pFpp_t) \
+	GO(dgettext, pFpp_t) \
 	GO(realpath, pFpp_t) \
 	GO(tempnam, pFpp_t) \
 	GO(fopen, SFpp_t) \
@@ -308,14 +349,20 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(pidfd_getfd, iFiiu_t) \
 	GO(__fxstat, iFiip_t) \
 	GO(__fxstat64, iFiip_t) \
+	GO(shmctl, iFiip_t) \
 	GO(__fcntl, iFiiN_t) \
 	GO(fcntl, iFiiN_t) \
 	GO(fcntl64, iFiiN_t) \
 	GO(fsmount, iFiuu_t) \
+	GO(shmget, iFiLi_t) \
 	GO(ioctl, iFiLp_t) \
 	GO(sched_getaffinity, iFiLp_t) \
 	GO(sched_setaffinity, iFiLp_t) \
+	GO(unlinkat, iFipi_t) \
+	GO(bind, iFipu_t) \
+	GO(connect, iFipu_t) \
 	GO(fspick, iFipu_t) \
+	GO(mkdirat, iFipu_t) \
 	GO(__lxstat, iFipp_t) \
 	GO(__lxstat64, iFipp_t) \
 	GO(__sigaction, iFipp_t) \
@@ -383,10 +430,14 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(getline, lFppS_t) \
 	GO(strlcat, LFppL_t) \
 	GO(strlcpy, LFppL_t) \
+	GO(shmat, pFipi_t) \
 	GO(fts64_open, pFpip_t) \
 	GO(fts_open, pFpip_t) \
 	GO(__getcwd_chk, pFpLL_t) \
 	GO(reallocarray, pFpLL_t) \
+	GO(__dcgettext, pFppi_t) \
+	GO(dcgettext, pFppi_t) \
+	GO(ngettext, pFppL_t) \
 	GO(tdelete, pFppp_t) \
 	GO(tfind, pFppp_t) \
 	GO(tsearch, pFppp_t) \
@@ -407,6 +458,9 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(fstatat, iFippi_t) \
 	GO(fstatat64, iFippi_t) \
 	GO(__inet_pton_chk, iFippL_t) \
+	GO(openat, iFipON_t) \
+	GO(openat64, iFipON_t) \
+	GO(initstate_r, iFupLp_t) \
 	GO(__vasprintf_chk, iFpipp_t) \
 	GO(glob, iFpipp_t) \
 	GO(glob64, iFpipp_t) \
@@ -424,6 +478,7 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(nftw64, iFppii_t) \
 	GO(__register_atfork, iFpppp_t) \
 	GO(__vsprintf_chk, iFpppp_t) \
+	GO(getaddrinfo, iFpppp_t) \
 	GO(scandir, iFpppp_t) \
 	GO(scandir64, iFpppp_t) \
 	GO(readlinkat, lFippL_t) \
@@ -431,6 +486,7 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(__getdelim, lFppiS_t) \
 	GO(getdelim, lFppiS_t) \
 	GO(__readlink_chk, lFppLL_t) \
+	GO(dngettext, pFpppL_t) \
 	GO(argp_failure, vFpiipV_t) \
 	GO(qsort_r, vFpLLpp_t) \
 	GO(__xmknodat, iFiipup_t) \
@@ -447,12 +503,14 @@ typedef int32_t (*iFppipppp_t)(void*, void*, int32_t, void*, void*, void*, void*
 	GO(getopt_long_only, iFipppp_t) \
 	GO(scandirat, iFipppp_t) \
 	GO(scandirat64, iFipppp_t) \
+	GO(res_query, iFpiipi_t) \
 	GO(_obstack_begin, iFpiipp_t) \
 	GO(__sprintf_chk, iFpilpV_t) \
 	GO(__vswprintf_chk, iFpuppp_t) \
 	GO(__readlinkat_chk, lFippLL_t) \
 	GO(mremap, pFpLLiN_t) \
 	GO(bsearch, pFppLLp_t) \
+	GO(dcngettext, pFpppLi_t) \
 	GO(lfind, pFpppLp_t) \
 	GO(lsearch, pFpppLp_t) \
 	GO(error_at_line, vFiipupV_t) \

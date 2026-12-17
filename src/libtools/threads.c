@@ -376,8 +376,18 @@ static void* pthread_routine(void* p)
 #define PTHREAD_ATTR_UNALIGN(A)
 #define PTHREAD_ATTR(A) 	A
 #else
+#ifdef __ANDROID__
+// Bionic's pthread_attr_t is 16 bytes (opaque), glibc's is 56. Copying 56
+// bytes into the host-sized struct overflows the stack in every wrapped
+// pthread_attr_* / pthread_create call. Guest attr buffers are written by
+// the wrapped my_pthread_attr_* functions below, so the Bionic-sized
+// representation stays self-consistent.
+#define PTHREAD_ATTR_ALIGN(A) pthread_attr_t aligned_attr = {0}; if(A) memcpy(&aligned_attr, A, sizeof(pthread_attr_t))
+#define PTHREAD_ATTR_UNALIGN(A) if(A) memcpy(A, &aligned_attr, sizeof(pthread_attr_t))
+#else
 #define PTHREAD_ATTR_ALIGN(A) pthread_attr_t aligned_attr = {0}; if(A) memcpy(&aligned_attr, A, 56)
 #define PTHREAD_ATTR_UNALIGN(A) if(A) memcpy(A, &aligned_attr, 56)
+#endif
 #define PTHREAD_ATTR(A)		(A)?&aligned_attr:(pthread_attr_t*)(A)
 #endif
 

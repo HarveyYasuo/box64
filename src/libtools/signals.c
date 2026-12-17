@@ -1507,7 +1507,7 @@ static void fill_emulated_sigaction(x64_sigaction_t* oldact, int signum, uintptr
 {
     memset(oldact, 0, sizeof(*oldact));
     oldact->sa_flags = my_context->sigflags[signum];
-    oldact->sa_mask = my_context->sigmask[signum];
+    memcpy(&oldact->sa_mask, &my_context->sigmask[signum], sizeof(my_context->sigmask[signum]));
     oldact->sa_restorer = (void*)my_context->restorer[signum];
     if (my_context->is_sigaction[signum])
         oldact->_u._sa_sigaction = (void*)handler;
@@ -1582,8 +1582,9 @@ int EXPORT my_sigaction(x64emu_t* emu, int signum, const x64_sigaction_t *act, x
         fill_emulated_sigaction(oldact, signum, old_handler);
     if(act) {
         my_context->sigflags[signum] = act->sa_flags;
-        my_context->sigmask[signum] = act->sa_mask;
-        newact.sa_mask = act->sa_mask;
+        memcpy(&my_context->sigmask[signum], &act->sa_mask, sizeof(my_context->sigmask[signum]));
+        memset(&newact.sa_mask, 0, sizeof(newact.sa_mask));
+        memcpy(&newact.sa_mask, &act->sa_mask, sizeof(newact.sa_mask));
         unblock_box64_signals(&newact.sa_mask);
         newact.sa_flags = act->sa_flags&~0x04000000;  // No sa_restorer...
         if(act->sa_flags&0x04) {
@@ -1610,7 +1611,8 @@ int EXPORT my_sigaction(x64emu_t* emu, int signum, const x64_sigaction_t *act, x
         ret = sigaction(signal_from_x64(signum), act?&newact:NULL, oldact?&old:NULL);
     if (oldact && !box64_signal) {
         oldact->sa_flags = old.sa_flags;
-        oldact->sa_mask = old.sa_mask;
+        memset(&oldact->sa_mask, 0, sizeof(oldact->sa_mask));
+        memcpy(&oldact->sa_mask, &old.sa_mask, sizeof(old.sa_mask));
         if(old.sa_flags & 0x04)
             oldact->_u._sa_sigaction = old.sa_sigaction; //TODO should wrap...
         else

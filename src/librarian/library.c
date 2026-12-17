@@ -296,7 +296,11 @@ static int box64_android_native_is_glibc(const char* name)
     // la glibc del invitado rompe relocalizaciones como
     // __libc_start_main, así que se fuerza la vía emulada x86_64.
     static const char* glibc_core_sonames[] = {
-        "libc.so.6", "libpthread.so.0", "libdl.so.2", "librt.so.1",
+        // NOTE: libc.so.6 deliberately absent (Fase 9.3): on Android it
+        // is wrapped from Bionic libc + our own my___libc_start_main,
+        // while the emulated glibc __libc_start_main needs an
+        // _rtld_global initialized by a bootstrap Box64 never runs.
+        "libpthread.so.0", "libdl.so.2", "librt.so.1",
         "libm.so.6", "libutil.so.1", "libresolv.so.2", "libanl.so.1",
         "ld-linux-x86-64.so.2", "ld-linux.so.2", "ld-linux.so.3",
         "libthread_db.so.1",

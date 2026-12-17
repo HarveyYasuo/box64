@@ -31,6 +31,7 @@ extern const char *const sys_siglist[] __asm__("__sys_siglist");
 #include <stdarg.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/shm.h>
 #include <sys/select.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -45,6 +46,8 @@ extern const char *const sys_siglist[] __asm__("__sys_siglist");
 #include <ftw.h>
 #include <sys/syscall.h>
 #include <sys/socket.h>
+#include <sys/un.h>
+#include <stddef.h>
 #include <sys/utsname.h>
 #include <sys/mman.h>
 #include <sys/types.h>
@@ -65,6 +68,10 @@ extern const char *const sys_siglist[] __asm__("__sys_siglist");
 #include <error.h>
 #include <sched.h>
 #include <dirent.h>
+#include <langinfo.h>
+#include <netdb.h>
+#include <pthread.h>
+#include <sys/stat.h>
 #undef LOG_INFO
 #undef LOG_DEBUG
 
@@ -1139,6 +1146,821 @@ EXPORT void my___libc_init_first(x64emu_t* emu, int argc, char* arg0, char** b)
     (void)emu; (void)argc; (void)arg0; (void)b;
     return;
 }
+
+#ifdef __ANDROID__
+// Fase 9.3: Bionic's libc dynsym exports __errno (not __errno_location)
+// and has no __assert_fail at all. Guest glibc binaries (wine's ntdll)
+// relocate against both names through the wrapped libc, resolving via
+// dlsym() on this handle; provide them here with glibc semantics.
+EXPORT int* __errno_location(void)
+{
+    return __errno();
+}
+
+EXPORT void __assert_fail(const char* assertion, const char* file, unsigned int line, const char* function)
+{
+    fprintf(stderr, "%s:%u: %s: Assertion `%s' failed.\n",
+            file ? file : "?", line, function ? function : "?", assertion ? assertion : "?");
+    abort();
+}
+
+// Fase 9.3: the emulated x86_64 libm.so.6 (forced on Android because Bionic's
+// libm has a different long double ABI) imports glibc's private NaN parsers
+// from libc.so.6. They only parse the "nan(...)" payload, which Bionic's
+// public strtof/strtod already handle.
+EXPORT float __strtof_nan(const char* nptr, char** endptr, int c)
+{
+    (void)c;
+    return strtof(nptr, endptr);
+}
+
+EXPORT double __strtod_nan(const char* nptr, char** endptr, int c)
+{
+    (void)c;
+    return strtod(nptr, endptr);
+}
+#endif // __ANDROID__
+
+// Fase 9.3: the emulated glibc libfontconfig (loaded by win32u) uses the
+// *_r random API and glibc's fortified FD_SET check. Bionic exports the
+// non-reentrant random()/initstate() but not these variants.
+typedef struct box64_random_data_s {
+    int32_t* fptr;
+    int32_t* rptr;
+    int32_t* state;
+    int rand_type;
+    int rand_deg;
+    int rand_sep;
+    int32_t* end_ptr;
+} box64_random_data_t;
+
+#ifndef __ANDROID__
+// On a glibc host, keep the native semantics (only Android/Bionic lacks the
+// *_r variants). dlsym() avoids depending on glibc's internal declarations.
+static void* box64_native_symbol(const char* name)
+{
+    return dlsym(RTLD_DEFAULT, name);
+}
+#endif
+
+EXPORT int my_initstate_r(unsigned int seed, char* statebuf, size_t statelen, box64_random_data_t* buf)
+{
+#ifndef __ANDROID__
+    typedef int (*fn_t)(unsigned int, char*, size_t, void*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("initstate_r");
+    if (native)
+        return native(seed, statebuf, statelen, buf);
+#endif
+    if (!statebuf || statelen < sizeof(int32_t) || !buf) {
+        errno = EINVAL;
+        return -1;
+    }
+    int32_t* state = (int32_t*)statebuf;
+    state[0] = (int32_t)seed;
+    buf->state = state;
+    buf->fptr = state;
+    buf->rptr = state;
+    buf->end_ptr = state + 1;
+    buf->rand_type = 0;
+    buf->rand_deg = 1;
+    buf->rand_sep = 0;
+    return 0;
+}
+
+EXPORT int my_random_r(box64_random_data_t* buf, int32_t* result)
+{
+#ifndef __ANDROID__
+    typedef int (*fn_t)(void*, int32_t*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("random_r");
+    if (native)
+        return native(buf, result);
+#endif
+    if (!buf || !buf->state || !result) {
+        errno = EINVAL;
+        return -1;
+    }
+    uint32_t x = (uint32_t)buf->state[0];
+    if (!x)
+        x = 0x12345987u;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    buf->state[0] = (int32_t)x;
+    *result = (int32_t)(x & 0x7fffffffu);
+    return 0;
+}
+
+EXPORT int my_setstate_r(char* statebuf, box64_random_data_t* buf)
+{
+#ifndef __ANDROID__
+    typedef int (*fn_t)(char*, void*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("setstate_r");
+    if (native)
+        return native(statebuf, buf);
+#endif
+    if (!statebuf || !buf) {
+        errno = EINVAL;
+        return -1;
+    }
+    buf->state = (int32_t*)statebuf;
+    buf->fptr = buf->state;
+    buf->rptr = buf->state;
+    buf->end_ptr = buf->state + 1;
+    buf->rand_type = 0;
+    buf->rand_deg = 1;
+    buf->rand_sep = 0;
+    return 0;
+}
+
+EXPORT int my_srandom_r(unsigned int seed, box64_random_data_t* buf)
+{
+#ifndef __ANDROID__
+    typedef int (*fn_t)(unsigned int, void*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("srandom_r");
+    if (native)
+        return native(seed, buf);
+#endif
+    if (!buf || !buf->state) {
+        errno = EINVAL;
+        return -1;
+    }
+    buf->state[0] = (int32_t)seed;
+    return 0;
+}
+
+EXPORT long my___fdelt_chk(long fd)
+{
+#ifndef __ANDROID__
+    typedef long (*fn_t)(long);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("__fdelt_chk");
+    if (native)
+        return native(fd);
+#endif
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        fprintf(stderr, "*** %s: fd %ld out of range 0..%d\n", __func__, fd, FD_SETSIZE - 1);
+        abort();
+    }
+    return (long)((unsigned long)fd / (8 * sizeof(unsigned long)));
+}
+
+// glibc's gettext lives in libc; Bionic has no message catalogs. Returning
+// the msgid is the standard no-translation fallback and keeps fontconfig
+// (which only uses it for diagnostics) working.
+EXPORT char* my_dcgettext(const char* domain, const char* msgid, int category)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*, int);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("dcgettext");
+    if (native)
+        return native(domain, msgid, category);
+#endif
+    (void)domain;
+    (void)category;
+    return (char*)msgid;
+}
+
+EXPORT char* my___dcgettext(const char* domain, const char* msgid, int category)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*, int);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("__dcgettext");
+    if (native)
+        return native(domain, msgid, category);
+#endif
+    (void)domain;
+    (void)category;
+    return (char*)msgid;
+}
+
+// Fase 9.3: Android seccomp (untrusted_app) bloquea shmget/shmat/shctl
+// (syscall arm64 194) con SIGSYS. En FAST (sin PRoot) se emulan los segmentos
+// SysV como archivos MAP_SHARED dentro de BOX64_SYSVSHM_DIR.
+typedef struct box64_shm_seg_s {
+    int used;
+    char path[512];
+    size_t size;
+} box64_shm_seg_t;
+typedef struct box64_shm_map_s {
+    void* addr;
+    size_t size;
+} box64_shm_map_t;
+static pthread_mutex_t box64_shm_mutex = PTHREAD_MUTEX_INITIALIZER;
+static box64_shm_seg_t box64_shm_segs[64];
+static box64_shm_map_t box64_shm_maps[128];
+
+static int box64_shm_get_seg_locked(int shmid, box64_shm_seg_t* out)
+{
+    if (shmid <= 0 || shmid > 64) return 0;
+    box64_shm_seg_t* s = &box64_shm_segs[shmid - 1];
+    if (!s->used) return 0;
+    if (out) *out = *s;
+    return 1;
+}
+
+EXPORT int my_shmget(int key, uintptr_t size, int shmflg)
+{
+    const char* dir = getenv("BOX64_SYSVSHM_DIR");
+    if (!dir || !*dir) return shmget(key, size, shmflg);
+    if (size == 0) { errno = EINVAL; return -1; }
+    char path[512];
+    if (key == IPC_PRIVATE) {
+        static unsigned int counter = 0;
+        unsigned int n = __sync_fetch_and_add(&counter, 1);
+        snprintf(path, sizeof(path), "%s/priv-%d-%u", dir, (int)getpid(), n);
+        int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd < 0) return -1;
+        if (ftruncate(fd, (off_t)size) != 0) { int e = errno; close(fd); unlink(path); errno = e; return -1; }
+        close(fd);
+    } else {
+        snprintf(path, sizeof(path), "%s/%08x", dir, (unsigned int)key);
+        int flags = O_RDWR;
+        if (shmflg & IPC_CREAT) flags |= O_CREAT;
+        if ((shmflg & IPC_CREAT) && (shmflg & IPC_EXCL)) flags |= O_EXCL;
+        int fd = open(path, flags, 0600);
+        if (fd < 0) return -1;
+        if (shmflg & IPC_CREAT) {
+            struct stat st;
+            if (fstat(fd, &st) == 0 && (uintptr_t)st.st_size < size)
+                ftruncate(fd, (off_t)size);
+        }
+        close(fd);
+    }
+    pthread_mutex_lock(&box64_shm_mutex);
+    int slot = -1;
+    for (int i = 0; i < 64; i++) {
+        if (!box64_shm_segs[i].used) { slot = i; break; }
+    }
+    if (slot < 0) {
+        pthread_mutex_unlock(&box64_shm_mutex);
+        errno = ENOSPC;
+        return -1;
+    }
+    box64_shm_segs[slot].used = 1;
+    box64_shm_segs[slot].size = (size_t)size;
+    strncpy(box64_shm_segs[slot].path, path, sizeof(box64_shm_segs[slot].path) - 1);
+    box64_shm_segs[slot].path[sizeof(box64_shm_segs[slot].path) - 1] = 0;
+    pthread_mutex_unlock(&box64_shm_mutex);
+    return slot + 1;
+}
+
+EXPORT void* my_shmat(int shmid, const void* shmaddr, int shmflg)
+{
+    const char* dir = getenv("BOX64_SYSVSHM_DIR");
+    if (!dir || !*dir) return shmat(shmid, shmaddr, shmflg);
+    box64_shm_seg_t seg;
+    pthread_mutex_lock(&box64_shm_mutex);
+    int ok = box64_shm_get_seg_locked(shmid, &seg);
+    pthread_mutex_unlock(&box64_shm_mutex);
+    if (!ok) { errno = EINVAL; return (void*)-1; }
+    int fd = open(seg.path, O_RDWR);
+    if (fd < 0) return (void*)-1;
+    int prot = (shmflg & SHM_RDONLY) ? PROT_READ : (PROT_READ | PROT_WRITE);
+    void* p = mmap((void*)shmaddr, seg.size, prot, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) return (void*)-1;
+    pthread_mutex_lock(&box64_shm_mutex);
+    for (int i = 0; i < 128; i++) {
+        if (!box64_shm_maps[i].addr) {
+            box64_shm_maps[i].addr = p;
+            box64_shm_maps[i].size = seg.size;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&box64_shm_mutex);
+    return p;
+}
+
+EXPORT int my_shmdt(const void* shmaddr)
+{
+    const char* dir = getenv("BOX64_SYSVSHM_DIR");
+    if (!dir || !*dir) return shmdt(shmaddr);
+    pthread_mutex_lock(&box64_shm_mutex);
+    for (int i = 0; i < 128; i++) {
+        if (box64_shm_maps[i].addr == shmaddr) {
+            size_t size = box64_shm_maps[i].size;
+            box64_shm_maps[i].addr = NULL;
+            box64_shm_maps[i].size = 0;
+            pthread_mutex_unlock(&box64_shm_mutex);
+            return munmap((void*)shmaddr, size);
+        }
+    }
+    pthread_mutex_unlock(&box64_shm_mutex);
+    errno = EINVAL;
+    return -1;
+}
+
+EXPORT int my_shmctl(int shmid, int cmd, void* buf)
+{
+    const char* dir = getenv("BOX64_SYSVSHM_DIR");
+    if (!dir || !*dir) return shmctl(shmid, cmd, buf);
+    box64_shm_seg_t seg;
+    pthread_mutex_lock(&box64_shm_mutex);
+    int ok = box64_shm_get_seg_locked(shmid, &seg);
+    pthread_mutex_unlock(&box64_shm_mutex);
+    if (!ok) { errno = EINVAL; return -1; }
+    if (cmd == IPC_RMID) {
+        unlink(seg.path);
+        pthread_mutex_lock(&box64_shm_mutex);
+        if (box64_shm_get_seg_locked(shmid, NULL))
+            box64_shm_segs[shmid - 1].used = 0;
+        pthread_mutex_unlock(&box64_shm_mutex);
+        return 0;
+    }
+    if (cmd == IPC_STAT) {
+        if (buf) {
+            // struct shmid_ds de glibc/x86_64; solo se rellena lo básico.
+            memset(buf, 0, 120);
+            ((unsigned int*)buf)[4] = (unsigned int)seg.size;
+        }
+        return 0;
+    }
+    if (cmd == IPC_SET) return 0;
+    errno = EINVAL;
+    return -1;
+}
+
+// Fase 9.3: Bionic y glibc ordenan distinto struct addrinfo:
+//   glibc:  ... ai_addrlen, ai_addr, ai_canonname, ai_next
+//   Bionic: ... ai_addrlen, ai_canonname, ai_addr, ai_next
+// libxcb lee ai_addr en el offset de glibc; sin traducir ve NULL y connect()
+// devuelve EFAULT, XOpenDisplay falla y Wine cae a nulldrv.
+typedef struct box64_addrinfo_s {
+    int ai_flags;
+    int ai_family;
+    int ai_socktype;
+    int ai_protocol;
+    socklen_t ai_addrlen;
+    struct sockaddr* ai_addr;
+    char* ai_canonname;
+    struct box64_addrinfo_s* ai_next;
+} box64_addrinfo_t;
+
+EXPORT int my_getaddrinfo(const char* node, const char* service, const void* hints, void** res)
+{
+#ifndef __ANDROID__
+    return getaddrinfo(node, service, (const struct addrinfo*)hints, (struct addrinfo**)res);
+#else
+    if (!res)
+        return EAI_FAIL;
+    *res = NULL;
+    struct addrinfo hints_bionic;
+    const struct addrinfo* hints_ptr = NULL;
+    if (hints) {
+        const box64_addrinfo_t* gh = (const box64_addrinfo_t*)hints;
+        memset(&hints_bionic, 0, sizeof(hints_bionic));
+        hints_bionic.ai_flags = gh->ai_flags;
+        hints_bionic.ai_family = gh->ai_family;
+        hints_bionic.ai_socktype = gh->ai_socktype;
+        hints_bionic.ai_protocol = gh->ai_protocol;
+        hints_ptr = &hints_bionic;
+    }
+    struct addrinfo* res_bionic = NULL;
+    int ret = getaddrinfo(node, service, hints_ptr, &res_bionic);
+    if (ret != 0 || !res_bionic)
+        return ret;
+    box64_addrinfo_t* head = NULL;
+    box64_addrinfo_t** tail = &head;
+    for (const struct addrinfo* b = res_bionic; b; b = b->ai_next) {
+        box64_addrinfo_t* g = (box64_addrinfo_t*)box_calloc(1, sizeof(box64_addrinfo_t));
+        if (!g) {
+            ret = EAI_MEMORY;
+            break;
+        }
+        g->ai_flags = b->ai_flags;
+        g->ai_family = b->ai_family;
+        g->ai_socktype = b->ai_socktype;
+        g->ai_protocol = b->ai_protocol;
+        g->ai_addrlen = b->ai_addrlen;
+        if (b->ai_addr && b->ai_addrlen) {
+            g->ai_addr = (struct sockaddr*)box_malloc(b->ai_addrlen);
+            if (!g->ai_addr) {
+                box_free(g);
+                ret = EAI_MEMORY;
+                break;
+            }
+            memcpy(g->ai_addr, b->ai_addr, b->ai_addrlen);
+        }
+        if (b->ai_canonname) {
+            size_t n = strlen(b->ai_canonname) + 1;
+            g->ai_canonname = (char*)box_malloc(n);
+            if (g->ai_canonname)
+                memcpy(g->ai_canonname, b->ai_canonname, n);
+        }
+        *tail = g;
+        tail = &g->ai_next;
+    }
+    freeaddrinfo(res_bionic);
+    if (ret != 0) {
+        void* cur = head;
+        while (cur) {
+            box64_addrinfo_t* next = ((box64_addrinfo_t*)cur)->ai_next;
+            box_free(((box64_addrinfo_t*)cur)->ai_addr);
+            box_free(((box64_addrinfo_t*)cur)->ai_canonname);
+            box_free(cur);
+            cur = next;
+        }
+        return ret;
+    }
+    *res = head;
+    return 0;
+#endif
+}
+
+EXPORT void my_freeaddrinfo(void* res)
+{
+#ifndef __ANDROID__
+    freeaddrinfo((struct addrinfo*)res);
+#else
+    box64_addrinfo_t* cur = (box64_addrinfo_t*)res;
+    while (cur) {
+        box64_addrinfo_t* next = cur->ai_next;
+        box_free(cur->ai_addr);
+        box_free(cur->ai_canonname);
+        box_free(cur);
+        cur = next;
+    }
+#endif
+}
+
+// Fase 9.3: Bionic no implementa la familia gettext/bindtextdomain de glibc.
+// libgpg-error y fontconfig importan bindtextdomain/gettext; sin estos stubs
+// Box64 no relocaliza sus PLT y las librerías fallan al cargar. El fallback
+// estándar de gettext es devolver el msgid sin traducir.
+EXPORT char* my_bindtextdomain(const char* domainname, const char* dirname)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("bindtextdomain");
+    if (native)
+        return native(domainname, dirname);
+#endif
+    (void)domainname;
+    return (char*)(dirname ? dirname : "");
+}
+
+EXPORT char* my_bind_textdomain_codeset(const char* domainname, const char* codeset)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("bind_textdomain_codeset");
+    if (native)
+        return native(domainname, codeset);
+#endif
+    (void)domainname;
+    return (char*)(codeset ? codeset : "UTF-8");
+}
+
+EXPORT char* my_textdomain(const char* domainname)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("textdomain");
+    if (native)
+        return native(domainname);
+#endif
+    return (char*)(domainname ? domainname : "messages");
+}
+
+EXPORT char* my_gettext(const char* msgid)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("gettext");
+    if (native)
+        return native(msgid);
+#endif
+    return (char*)msgid;
+}
+
+EXPORT char* my_dgettext(const char* domain, const char* msgid)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("dgettext");
+    if (native)
+        return native(domain, msgid);
+#endif
+    (void)domain;
+    return (char*)msgid;
+}
+
+EXPORT char* my___dgettext(const char* domain, const char* msgid)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("__dgettext");
+    if (native)
+        return native(domain, msgid);
+#endif
+    (void)domain;
+    return (char*)msgid;
+}
+
+EXPORT char* my_ngettext(const char* msgid1, const char* msgid2, uintptr_t n)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*, uintptr_t);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("ngettext");
+    if (native)
+        return native(msgid1, msgid2, n);
+#endif
+    return (char*)(n == 1 ? msgid1 : msgid2);
+}
+
+EXPORT char* my_dngettext(const char* domain, const char* msgid1, const char* msgid2, uintptr_t n)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*, const char*, uintptr_t);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("dngettext");
+    if (native)
+        return native(domain, msgid1, msgid2, n);
+#endif
+    (void)domain;
+    return (char*)(n == 1 ? msgid1 : msgid2);
+}
+
+EXPORT char* my_dcngettext(const char* domain, const char* msgid1, const char* msgid2, uintptr_t n, int category)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(const char*, const char*, const char*, uintptr_t, int);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("dcngettext");
+    if (native)
+        return native(domain, msgid1, msgid2, n, category);
+#endif
+    (void)domain;
+    (void)category;
+    return (char*)(n == 1 ? msgid1 : msgid2);
+}
+
+// Fase 9.3: Bionic exporta res_init/res_query (sin doble guion) y
+// __get_h_errno, pero dnsapi.so de Wine relocaliza los nombres glibc
+// __res_init, __res_state, __h_errno_location y res_query desde libc.
+// Se delega en las funciones nativas de Bionic cuando existen y se da un
+// estado/h_errno TLS de respaldo para que el módulo DNS de Wine cargue.
+EXPORT int my___res_init(void)
+{
+    typedef int (*fn_t)(void);
+    static fn_t native = NULL;
+#ifndef __ANDROID__
+    if (!native)
+        native = (fn_t)box64_native_symbol("__res_init");
+#else
+    if (!native)
+        native = (fn_t)dlsym(RTLD_DEFAULT, "res_init");
+#endif
+    if (native)
+        return native();
+    return 0;
+}
+
+EXPORT void* my___res_state(void)
+{
+#ifndef __ANDROID__
+    typedef void* (*fn_t)(void);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("__res_state");
+    if (native)
+        return native();
+#endif
+    static _Thread_local unsigned char fallback_res_state[1024] __attribute__((aligned(16)));
+    return fallback_res_state;
+}
+
+EXPORT void* my___h_errno_location(void)
+{
+#ifndef __ANDROID__
+    typedef void* (*fn_t)(void);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("__h_errno_location");
+    if (native)
+        return native();
+#else
+    typedef int* (*fn_t)(void);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)dlsym(RTLD_DEFAULT, "__get_h_errno");
+    if (native) {
+        int* p = native();
+        if (p)
+            return (void*)p;
+    }
+#endif
+    static _Thread_local int fallback_h_errno = 0;
+    return &fallback_h_errno;
+}
+
+EXPORT int my_box64_res_query(x64emu_t* emu, const char* dname, int cls, int type, void* answer, int anslen)
+{
+    (void)emu;
+    typedef int (*fn_t)(const char*, int, int, unsigned char*, int);
+    static fn_t native = NULL;
+#ifndef __ANDROID__
+    if (!native)
+        native = (fn_t)box64_native_symbol("res_query");
+#else
+    if (!native)
+        native = (fn_t)dlsym(RTLD_DEFAULT, "res_query");
+#endif
+    if (native)
+        return native(dname, cls, type, (unsigned char*)answer, anslen);
+    errno = ENOSYS;
+    return -1;
+}
+
+// Fase 9.3: guest glibc encodes langinfo items as (category << 16) | index,
+// while Bionic uses a flat small enum. Feeding glibc's CODESET (14) to
+// Bionic's nl_langinfo() yields a weekday name (DAY_7), which made Wine log
+// `err:environ:init_unix_codepage unrecognized charset 'Saturday'` and then
+// hang while booting the prefix. Translate the C-locale items Wine uses and
+// fall back to "" for anything else instead of returning an unrelated string.
+static const char* const box64_nl_days[7] = {
+    "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+};
+static const char* const box64_nl_abdays[7] = {
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat",
+};
+static const char* const box64_nl_months[12] = {
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+};
+static const char* const box64_nl_abmonths[12] = {
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+};
+
+EXPORT char* my_nl_langinfo(int item)
+{
+#ifndef __ANDROID__
+    typedef char* (*fn_t)(int);
+    static fn_t native = NULL;
+    if (!native)
+        native = (fn_t)box64_native_symbol("nl_langinfo");
+    if (native)
+        return native(item);
+#endif
+    switch (item) {
+        case 14:      return (char*)"UTF-8";                      // CODESET
+        case 131112:  return (char*)"%a %b %e %H:%M:%S %Y";      // D_T_FMT
+        case 131113:  return (char*)"%m/%d/%y";                   // D_FMT
+        case 131114:  return (char*)"%H:%M:%S";                   // T_FMT
+        case 131115:  return (char*)"%I:%M:%S %p";                // T_FMT_AMPM
+        case 131110:  return (char*)"AM";                         // AM_STR
+        case 131111:  return (char*)"PM";                         // PM_STR
+        case 65536:   return (char*)".";                          // RADIXCHAR
+        case 65537:   return (char*)"";                           // THOUSEP
+        case 327680:  return (char*)"^[yY]";                      // YESEXPR
+        case 327681:  return (char*)"^[nN]";                      // NOEXPR
+        case 262159:  return (char*)"";                           // CRNCYSTR
+        case 131116:  return (char*)"";                           // ERA
+        case 131118:  return (char*)"%m/%d/%y";                   // ERA_D_FMT
+        case 131119:  return (char*)"";                           // ALT_DIGITS
+        case 131120:  return (char*)"%a %b %e %H:%M:%S %Y";      // ERA_D_T_FMT
+        case 131121:  return (char*)"%H:%M:%S";                   // ERA_T_FMT
+        default: break;
+    }
+    if (item >= 131079 && item <= 131085) return (char*)box64_nl_days[item - 131079];
+    if (item >= 131072 && item <= 131078) return (char*)box64_nl_abdays[item - 131072];
+    if (item >= 131098 && item <= 131109) return (char*)box64_nl_months[item - 131098];
+    if (item >= 131086 && item <= 131097) return (char*)box64_nl_abmonths[item - 131086];
+    return (char*)"";
+}
+
+EXPORT char* my_nl_langinfo_l(int item, void* locale)
+{
+    (void)locale;
+    return my_nl_langinfo(item);
+}
+
+EXPORT char* my___nl_langinfo_l(int item, void* locale)
+{
+    (void)locale;
+    return my_nl_langinfo(item);
+}
+
+#ifdef __ANDROID__
+// Wine's wineserver (guest x86_64) relocates against __ctype_b_loc /
+// __ctype_tolower_loc / __ctype_toupper_loc; Bionic does not export
+// them. Provide glibc C-locale tables (generated from a glibc host:
+// 384 entries indexed by (unsigned char)c + 128, EOF at 127).
+static const unsigned short box64_android_ctype_b[384] = {
+    2,2,2,2,2,2,2,2,2,8195,8194,8194,8194,8194,2,2,
+    2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+    24577,49156,49156,49156,49156,49156,49156,49156,49156,49156,49156,49156,49156,49156,49156,49156,
+    55304,55304,55304,55304,55304,55304,55304,55304,55304,55304,49156,49156,49156,49156,49156,49156,
+    49156,54536,54536,54536,54536,54536,54536,50440,50440,50440,50440,50440,50440,50440,50440,50440,
+    50440,50440,50440,50440,50440,50440,50440,50440,50440,50440,50440,49156,49156,49156,49156,49156,
+    49156,54792,54792,54792,54792,54792,54792,50696,50696,50696,50696,50696,50696,50696,50696,50696,
+    50696,50696,50696,50696,50696,50696,50696,50696,50696,50696,50696,49156,49156,49156,49156,2,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    32,0,0,0,0,0,40,0,67,0,41,0,0,0,0,0,
+    60,0,60,0,0,0,0,0,45,0,0,0,0,0,40,0,
+    82,0,41,0,0,0,0,0,117,0,0,0,0,0,44,0,
+    0,0,0,0,62,0,62,0,0,0,0,0,32,0,49,0,
+    47,0,52,0,32,0,0,0,0,0,32,0,49,0,47,0,
+    50,0,32,0,0,0,0,0,32,0,51,0,47,0,52,0,
+    32,0,0,0,0,0,65,0,69,0,0,0,0,0,120,0,
+    0,0,0,0,115,0,115,0,0,0,0,0,97,0,101,0
+};
+static const int box64_android_ctype_tolower[384] = {
+    0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+    16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,
+    32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,
+    48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,
+    64,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,
+    112,113,114,115,116,117,118,119,120,121,122,91,92,93,94,95,
+    96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,
+    112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,
+    128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,
+    144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,
+    160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,
+    176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,
+    192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,
+    208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,
+    224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,
+    240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255,
+    128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,
+    144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,
+    160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,
+    176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,
+    192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,
+    208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,
+    224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,
+    240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,-1
+};
+static const int box64_android_ctype_toupper[384] = {
+    0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
+    16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,
+    32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,
+    48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,
+    64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,
+    80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,
+    96,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,
+    80,81,82,83,84,85,86,87,88,89,90,123,124,125,126,127,
+    128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,
+    144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,
+    160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,
+    176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,
+    192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,
+    208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,
+    224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,
+    240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255,
+    131072,131072,131072,131072,131072,131072,131072,131072,131072,537067520,537001984,537001984,537001984,537001984,131072,131072,
+    131072,131072,131072,131072,131072,131072,131072,131072,131072,131072,131072,131072,131072,131072,131072,131072,
+    1610678272,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,
+    -670564352,-670564352,-670564352,-670564352,-670564352,-670564352,-670564352,-670564352,-670564352,-670564352,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,
+    -1073479680,-720896000,-720896000,-720896000,-720896000,-720896000,-720896000,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,
+    -989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-989331456,-1073479680,-1073479680,-1073479680,-1073479680,-1073479680,
+    -1073479680,-704118784,-704118784,-704118784,-704118784,-704118784,-704118784,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,
+    -972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-972554240,-1073479680,-1073479680,-1073479680,-1073479680,131072
+};
+static const unsigned short* box64_android_ctype_b_ptr = box64_android_ctype_b;
+static const int* box64_android_ctype_tolower_ptr = box64_android_ctype_tolower;
+static const int* box64_android_ctype_toupper_ptr = box64_android_ctype_toupper;
+EXPORT const unsigned short** __ctype_b_loc(void) { return &box64_android_ctype_b_ptr; }
+EXPORT const int** __ctype_tolower_loc(void) { return &box64_android_ctype_tolower_ptr; }
+EXPORT const int** __ctype_toupper_loc(void) { return &box64_android_ctype_toupper_ptr; }
+#endif
 uintptr_t my_syscall(x64emu_t *emu); // implemented in x64syscall.c
 void EXPORT my___stack_chk_fail(x64emu_t* emu)
 {
@@ -2255,18 +3077,28 @@ EXPORT int my___fxstat(x64emu_t *emu, int vers, int fd, void* buf)
 }
 EXPORT int my___fxstat64(x64emu_t *emu, int vers, int fd, void* buf) __attribute__((alias("my___fxstat")));
 
+// Fase 9.3: BOX64_TMPDIR translation (defined in x64syscall.c)
+extern char* box64_translate_tmp_path(const char* path);
+
 EXPORT int my_statx(x64emu_t* emu, int dirfd, void* path, int flags, uint32_t mask, void* buf)
 {
-    if(my->statx)
-        return my->statx(dirfd, path, flags, mask, buf);
+    char* tp = box64_translate_tmp_path((const char*)path);
+    if(tp) path = tp;
+    if(my->statx) {
+        int r = my->statx(dirfd, path, flags, mask, buf);
+        box_free(tp);
+        return r;
+    }
     #ifdef __NR_statx
     int ret = syscall(__NR_statx, dirfd, path, flags, mask, buf);
     if(ret<0) {
         errno = -ret;
         ret = -1;
     }
+    box_free(tp);
     return ret;
     #else
+    box_free(tp);
     errno = ENOSYS;
     return -1;
     #endif
@@ -2290,7 +3122,9 @@ EXPORT int my___xstat(x64emu_t* emu, int v, void* path, void* buf)
 {
     (void)emu; (void)v;
     struct stat st;
-    int r = stat((const char*)path, buf?&st:buf);
+    char* tp = box64_translate_tmp_path((const char*)path);
+    int r = stat(tp?tp:(const char*)path, buf?&st:buf);
+    box_free(tp);
     if(buf && !r)
         UnalignStat64(&st, buf);
     return r;
@@ -2301,7 +3135,9 @@ EXPORT int my___lxstat(x64emu_t* emu, int v, void* name, void* buf)
 {
     (void)emu; (void)v;
     struct stat st;
-    int r = lstat((const char*)name, buf?&st:buf);
+    char* tp = box64_translate_tmp_path((const char*)name);
+    int r = lstat(tp?tp:(const char*)name, buf?&st:buf);
+    box_free(tp);
     if(buf && !r)
         UnalignStat64(&st, buf);
     return r;
@@ -2312,7 +3148,9 @@ EXPORT int my___fxstatat(x64emu_t* emu, int v, int d, void* path, void* buf, int
 {
     (void)emu; (void)v;
     struct  stat st;
-    int r = fstatat(d, path, &st, flags);
+    char* tp = box64_translate_tmp_path((const char*)path);
+    int r = fstatat(d, tp?tp:(const char*)path, &st, flags);
+    box_free(tp);
     if(!r)
         UnalignStat64(&st, buf);
     return r;
@@ -2323,7 +3161,9 @@ EXPORT int my_stat(x64emu_t *emu, void* filename, void* buf)
 {
     (void)emu;
     struct stat st;
-    int r = stat(filename, &st);
+    char* tp = box64_translate_tmp_path((const char*)filename);
+    int r = stat(tp?tp:(const char*)filename, &st);
+    box_free(tp);
     if(!r)
         UnalignStat64(&st, buf);
     return r;
@@ -2334,7 +3174,9 @@ EXPORT int my_lstat(x64emu_t *emu, void* filename, void* buf)
 {
     (void)emu;
     struct stat st;
-    int r = lstat(filename, &st);
+    char* tp = box64_translate_tmp_path((const char*)filename);
+    int r = lstat(tp?tp:(const char*)filename, &st);
+    box_free(tp);
     if(!r)
         UnalignStat64(&st, buf);
     return r;
@@ -2356,12 +3198,183 @@ EXPORT int my_fstatat(x64emu_t *emu, int fd, const char* path, void* buf, int fl
 {
     (void)emu;
     struct stat st;
-    int r = fstatat(fd, path, &st, flags);
+    char* tp = box64_translate_tmp_path(path);
+    int r = fstatat(fd, tp?tp:path, &st, flags);
+    box_free(tp);
     if(!r)
         UnalignStat64(&st, buf);
     return r;
 }
 EXPORT int my_fstatat64(x64emu_t *emu, int fd, const char* path, void* buf, int flags) __attribute__((alias("my_fstatat")));
+
+// Fase 9.3: path-taking libc wrappers with BOX64_TMPDIR translation
+// (registered as GOM/GOWM under __ANDROID__ in wrappedlibc_private.h).
+EXPORT int my_mkdir(x64emu_t* emu, const char* path, mode_t mode)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = mkdir(tp?tp:path, mode);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_mkdirat(x64emu_t* emu, int dirfd, const char* path, mode_t mode)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = mkdirat(dirfd, tp?tp:path, mode);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_rmdir(x64emu_t* emu, const char* path)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = rmdir(tp?tp:path);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_unlink(x64emu_t* emu, const char* path)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = unlink(tp?tp:path);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_unlinkat(x64emu_t* emu, int dirfd, const char* path, int flags)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = unlinkat(dirfd, tp?tp:path, flags);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_access(x64emu_t* emu, const char* path, int mode)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = access(tp?tp:path, mode);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_rename(x64emu_t* emu, const char* oldpath, const char* newpath)
+{
+    (void)emu;
+    char* tp1 = box64_translate_tmp_path(oldpath);
+    char* tp2 = box64_translate_tmp_path(newpath);
+    int r = rename(tp1?tp1:oldpath, tp2?tp2:newpath);
+    box_free(tp1);
+    box_free(tp2);
+    return r;
+}
+EXPORT int my_truncate(x64emu_t* emu, const char* path, off_t length)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = truncate(tp?tp:path, length);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_link(x64emu_t* emu, const char* oldpath, const char* newpath)
+{
+    (void)emu;
+    char* tp1 = box64_translate_tmp_path(oldpath);
+    char* tp2 = box64_translate_tmp_path(newpath);
+    int r = link(tp1?tp1:oldpath, tp2?tp2:newpath);
+    box_free(tp1);
+    box_free(tp2);
+    return r;
+}
+EXPORT int my_chmod(x64emu_t* emu, const char* path, mode_t mode)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = chmod(tp?tp:path, mode);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_openat(x64emu_t* emu, int dirfd, const char* path, int flags, mode_t mode)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = openat(dirfd, tp?tp:path, flags, mode);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_openat64(x64emu_t* emu, int dirfd, const char* path, int flags, mode_t mode) __attribute__((alias("my_openat")));
+EXPORT int my_chdir(x64emu_t* emu, const char* path)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = chdir(tp?tp:path);
+    box_free(tp);
+    return r;
+}
+EXPORT DIR* my_opendir(x64emu_t* emu, const char* path)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    DIR* r = opendir(tp?tp:path);
+    box_free(tp);
+    return r;
+}
+EXPORT int my_creat(x64emu_t* emu, const char* path, mode_t mode)
+{
+    (void)emu;
+    char* tp = box64_translate_tmp_path(path);
+    int r = creat(tp?tp:path, mode);
+    box_free(tp);
+    return r;
+}
+
+#ifdef ANDROID
+// Fase 9.3: BOX64_TMPDIR translation for AF_UNIX socket paths.
+// Guest Wine hardcodes /tmp for its sockets (X11: /tmp/.X11-unix/X0,
+// wineserver: /tmp/.wine-<uid>/server-*/socket). Android has no /tmp, so
+// connect()/bind() must be remapped to $BOX64_TMPDIR just like path syscalls.
+static const struct sockaddr_un* box64_translate_sockaddr_un(const void* addr, uint32_t len, socklen_t* out_len)
+{
+    if(!addr || len < sizeof(sa_family_t)) return NULL;
+    const struct sockaddr_un* un = (const struct sockaddr_un*)addr;
+    if(un->sun_family != AF_UNIX) return NULL;
+    if(len <= offsetof(struct sockaddr_un, sun_path)) return NULL;
+    if(un->sun_path[0] == '\0') return NULL;    // abstract namespace
+    char* tp = box64_translate_tmp_path(un->sun_path);
+    if(!tp) return NULL;
+    struct sockaddr_un* copy = (struct sockaddr_un*)box_malloc(sizeof(struct sockaddr_un));
+    if(!copy) {
+        box_free(tp);
+        return NULL;
+    }
+    memset(copy, 0, sizeof(struct sockaddr_un));
+    copy->sun_family = AF_UNIX;
+    size_t n = strlen(tp);
+    if(n >= sizeof(copy->sun_path)) n = sizeof(copy->sun_path) - 1;
+    memcpy(copy->sun_path, tp, n + 1);
+    box_free(tp);
+    if(out_len) *out_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + n + 1);
+    return copy;
+}
+EXPORT int my_connect(x64emu_t* emu, int fd, const void* addr, uint32_t len)
+{
+    (void)emu;
+    socklen_t nl = len;
+    const struct sockaddr_un* a = box64_translate_sockaddr_un(addr, len, &nl);
+    int r = connect(fd, a?(const struct sockaddr*)a:(const struct sockaddr*)addr, a?nl:len);
+    if(a) box_free((void*)a);
+    return r;
+}
+EXPORT int my_bind(x64emu_t* emu, int fd, const void* addr, uint32_t len)
+{
+    (void)emu;
+    socklen_t nl = len;
+    const struct sockaddr_un* a = box64_translate_sockaddr_un(addr, len, &nl);
+    int r = bind(fd, a?(const struct sockaddr*)a:(const struct sockaddr*)addr, a?nl:len);
+    if(a) box_free((void*)a);
+    return r;
+}
+#endif
+
 
 EXPORT int my__IO_file_stat(x64emu_t* emu, void* f, void* buf)
 {
@@ -2959,7 +3972,7 @@ static int32_t shm_fdopen(int fd, char *fopen_mode, int type, FILE **file)
    return fd;
 }
 
-int32_t open_special_case(x64emu_t* emu, void* pathname, int32_t flags, uintptr_t mode, int type, FILE **file)
+static int32_t open_special_case_impl(x64emu_t* emu, void* pathname, int32_t flags, uintptr_t mode, int type, FILE **file)
 {
     int cpu, index;
     char *fopen_mode = (char *)mode;
@@ -3070,6 +4083,15 @@ int32_t open_special_case(x64emu_t* emu, void* pathname, int32_t flags, uintptr_
     }
 
     return open_func_fallback(pathname, flags, open_mode, fopen_mode, type, file);
+}
+
+// Fase 9.3: apply BOX64_TMPDIR translation for every open flavour.
+int32_t open_special_case(x64emu_t* emu, void* pathname, int32_t flags, uintptr_t mode, int type, FILE **file)
+{
+    char* tp = box64_translate_tmp_path((const char*)pathname);
+    int32_t r = open_special_case_impl(emu, tp?tp:pathname, flags, mode, type, file);
+    box_free(tp);
+    return r;
 }
 
 EXPORT int32_t my_open(x64emu_t* emu, void* pathname, int32_t flags, uint32_t mode)
@@ -5640,14 +6662,32 @@ static void* timed_exit_thread(void* a)
     _exit(box64_exit_code); // force exit, something is wrong
 }
 
+static void timed_exit_alarm(int sig)
+{
+    (void)sig;
+    _exit(box64_exit_code);
+}
+
 void startTimedExit()
 {
     static int started = 0;
     if(started)
         return;
     started = 1;
+    // Fase 9.3: on Android the helper thread may fail to start
+    // (pthread_create unchecked) while the main thread blocks forever
+    // in cleanup futex waits; arm an alarm() watchdog as a fallback so
+    // the process still force-exits after the grace period.
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = timed_exit_alarm;
+    sigemptyset(&sa.sa_mask);
+    if(sigaction(SIGALRM, &sa, NULL)==0)
+        alarm(6);
     pthread_t exit_thread;
-    pthread_create(&exit_thread, NULL, timed_exit_thread, NULL);
+    int ret = pthread_create(&exit_thread, NULL, timed_exit_thread, NULL);
+    if(ret)
+        printf_log(LOG_INFO, "Warning: timed exit thread failed to start (err=%d), alarm watchdog armed\n", ret);
 }
 
 EXPORT void my_exit(x64emu_t* emu, int code)
