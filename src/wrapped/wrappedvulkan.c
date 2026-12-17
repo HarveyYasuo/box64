@@ -20,7 +20,13 @@
 
 //extern char* libvulkan;
 
+#ifdef __ANDROID__
+// Android solo expone el loader Vulkan del sistema como libvulkan.so (Bionic);
+// libvulkan.so.1 solo existe en distribuciones glibc.
+const char* vulkanName = "libvulkan.so";
+#else
 const char* vulkanName = "libvulkan.so.1";
+#endif
 #define LIBNAME vulkan
 
 typedef void(*vFpUp_t)      (void*, uint64_t, void*);

@@ -4273,7 +4273,6 @@
 #() iFEpuvvppp -> iFEpuppp
 wrappedalure:
 wrappedalut:
-wrappedandroidshmem:
 wrappedanl:
 wrappedatk:
 - vFp:
@@ -5816,6 +5815,7 @@ wrappedlibc:
 - vFpup:
   - _ITM_addUserCommitAction
 - vFpLL:
+  - __explicit_bzero_chk
   - free_aligned_sized
 - vFppL:
   - _ITM_memcpyRnWt

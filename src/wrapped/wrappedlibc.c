@@ -5221,7 +5221,7 @@ EXPORT int32_t my_setjmp(x64emu_t* emu, /*struct __jmp_buf_tag __env[1]*/void *p
     return  my___sigsetjmp(emu, p, 1);
 }
 
-EXPORT void my___explicit_bzero_chk(x64emu_t* emu, void* dst, uint32_t len, uint32_t dstlen)
+EXPORT void my___explicit_bzero_chk(x64emu_t* emu, void* dst, size_t len, size_t dstlen)
 {
     (void)emu; (void)dstlen;
     memset(dst, 0, len);

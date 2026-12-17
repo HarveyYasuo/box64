@@ -122,13 +122,20 @@ pub struct Box64Symbol1Value {
 }
 
 /// Clave prestada: nombre (+ versión opcional) sin copiar bytes.
+///
+/// Los dos punteros van primero para que el layout sea 24 B y no 32 B
+/// (con `name_ptr, name_len, ver_ptr, ver_len` había 4 B de padding).
 #[derive(Clone, Copy)]
 struct SymKey {
     name_ptr: *const u8,
-    name_len: u32,
     ver_ptr: *const u8,
+    name_len: u32,
     ver_len: u32,
 }
+
+// La tabla de símbolos de cada librería envuelta puede tener miles de
+// entradas por proceso; evitar padding aquí reduce el HashMap completo.
+const _: () = assert!(core::mem::size_of::<SymKey>() == 24);
 
 // SAFETY: los punteros son de solo lectura y el acceso va serializado por
 // el ReentrantMutex del mapa; el llamante garantiza su vida (ver doc).

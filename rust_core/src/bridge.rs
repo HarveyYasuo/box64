@@ -18,19 +18,18 @@ use core::ffi::c_int;
 use std::collections::HashMap;
 
 /// Clave del mapa: (w:32, fnc:48, fnc2:48) como en `getKey()` de bridge.c.
+///
+/// Empaquetada en 128 bits (16 B) en lugar de una estructura de 3 campos
+/// (24 B con padding): el mapa de bridges puede tener decenas de miles de
+/// entradas por proceso, así que cada byte por entrada importa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct BridgeKey {
-    pub w: u32,
-    pub fnc: u64,
-    pub fnc2: u64,
-}
+pub struct BridgeKey(u128);
 
 pub fn bridge_key(w: usize, fnc: u64, fnc2: u64) -> BridgeKey {
-    BridgeKey {
-        w: w as u32,
-        fnc: fnc & 0xffff_ffff_ffff,
-        fnc2: fnc2 & 0xffff_ffff_ffff,
-    }
+    let w32 = (w as u32) as u128;
+    let f48 = (fnc & 0xffff_ffff_ffff) as u128;
+    let f2_48 = (fnc2 & 0xffff_ffff_ffff) as u128;
+    BridgeKey((w32 << 96) | (f48 << 48) | f2_48)
 }
 
 /// Nº de entradas `onebridge_t` que caben en un brick de `page_size`
@@ -203,6 +202,11 @@ pub extern "C" fn box64_rust_bridge_brick_entries(page_size: usize, entry_size: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clave_empaquetada_ocupa_16_bytes() {
+        assert_eq!(core::mem::size_of::<BridgeKey>(), 16);
+    }
 
     #[test]
     fn registro_y_busqueda_bidireccional_por_clave() {
